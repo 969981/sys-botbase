@@ -94,3 +94,99 @@ int usb_test_invoke(struct libusb_transfer* t,int status,int actual,const unsign
     t->callback(t);
     return 1;
 }
+
+// Test-only connection API. Does not alter configurations, detach a driver,
+// or retry a failed claim. CI passes a no-discovery context only.
+static int usb_botbase_endpoints(const struct libusb_config_descriptor* cfg)
+{
+    if(!cfg || cfg->bConfigurationValue!=1) return 0;
+    for(unsigned i=0;i<cfg->bNumInterfaces;i++) {
+        const struct libusb_interface* iface=&cfg->interface[i];
+        for(int j=0;j<iface->num_altsetting;j++) {
+            const struct libusb_interface_descriptor* alt=&iface->altsetting[j];
+            if(alt->bInterfaceNumber!=0 || alt->bAlternateSetting!=0) continue;
+            unsigned in=0,out=0;
+            for(unsigned k=0;k<alt->bNumEndpoints;k++) {
+                const struct libusb_endpoint_descriptor* ep=&alt->endpoint[k];
+                if((ep->bmAttributes&LIBUSB_TRANSFER_TYPE_MASK)!=LIBUSB_TRANSFER_TYPE_BULK ||
+                   !ep->wMaxPacketSize) continue;
+                if(ep->bEndpointAddress==0x81) in++;
+                if(ep->bEndpointAddress==0x01) out++;
+            }
+            return in==1 && out==1;
+        }
+    }
+    return 0;
+}
+int usb_test_descriptor_fixture(void)
+{
+    struct libusb_endpoint_descriptor ep[2]={
+        {.bEndpointAddress=0x81,.bmAttributes=LIBUSB_TRANSFER_TYPE_BULK,.wMaxPacketSize=512},
+        {.bEndpointAddress=0x01,.bmAttributes=LIBUSB_TRANSFER_TYPE_BULK,.wMaxPacketSize=512}
+    };
+    struct libusb_interface_descriptor alt={.bInterfaceNumber=0,.bAlternateSetting=0,.bNumEndpoints=2,.endpoint=ep};
+    struct libusb_interface iface={.altsetting=&alt,.num_altsetting=1};
+    struct libusb_config_descriptor cfg={.bConfigurationValue=1,.bNumInterfaces=1,.interface=&iface};
+    int count=0;
+    if(usb_botbase_endpoints(&cfg)) count++;
+    ep[1].bEndpointAddress=0x02;if(!usb_botbase_endpoints(&cfg)) count++;ep[1].bEndpointAddress=0x01;
+    ep[0].bmAttributes=LIBUSB_TRANSFER_TYPE_INTERRUPT;if(!usb_botbase_endpoints(&cfg)) count++;ep[0].bmAttributes=LIBUSB_TRANSFER_TYPE_BULK;
+    ep[0].wMaxPacketSize=0;if(!usb_botbase_endpoints(&cfg)) count++;ep[0].wMaxPacketSize=512;
+    alt.bAlternateSetting=1;if(!usb_botbase_endpoints(&cfg)) count++;alt.bAlternateSetting=0;
+    alt.bInterfaceNumber=1;if(!usb_botbase_endpoints(&cfg)) count++;alt.bInterfaceNumber=0;
+    cfg.bConfigurationValue=2;if(!usb_botbase_endpoints(&cfg)) count++;cfg.bConfigurationValue=1;
+    alt.bNumEndpoints=1;if(!usb_botbase_endpoints(&cfg)) count++;
+    return count;
+}
+int usb_test_connect(libusb_context* ctx,unsigned port,libusb_device_handle** handle)
+{
+    if(!ctx || !handle || port==0 || port>255) return LIBUSB_ERROR_INVALID_PARAM;
+    *handle=NULL;
+    libusb_device** devices=NULL;
+    ssize_t n=libusb_get_device_list(ctx,&devices);
+    if(n<0) return (int)n;
+    libusb_device* match=NULL;
+    int result=LIBUSB_ERROR_NOT_FOUND;
+    for(ssize_t i=0;i<n;i++) {
+        struct libusb_device_descriptor desc;
+        if(libusb_get_device_descriptor(devices[i],&desc)!=0 ||
+            desc.idVendor!=0x057e || desc.idProduct!=0x3000) continue;
+        uint8_t ports[8];
+        int depth=libusb_get_port_numbers(devices[i],ports,sizeof ports);
+        if(depth<=0 || depth>(int)sizeof ports || ports[depth-1]!=port) continue;
+        if(match) { result=LIBUSB_ERROR_BUSY;goto done; }
+        match=devices[i];
+    }
+    if(!match) goto done;
+    struct libusb_config_descriptor* cfg=NULL;
+    result=libusb_get_config_descriptor_by_value(match,1,&cfg);
+    if(result!=LIBUSB_SUCCESS) goto done;
+    int endpoints=usb_botbase_endpoints(cfg);
+    libusb_free_config_descriptor(cfg);
+    if(!endpoints) {result=LIBUSB_ERROR_NOT_SUPPORTED;goto done;}
+    libusb_device_handle* opened=NULL;
+    result=libusb_open(match,&opened);
+    if(result!=LIBUSB_SUCCESS) goto done;
+    int active=0;
+    result=libusb_get_configuration(opened,&active);
+    if(result==LIBUSB_SUCCESS && active!=1) result=LIBUSB_ERROR_NOT_SUPPORTED;
+    if(result==LIBUSB_SUCCESS) result=libusb_claim_interface(opened,0);
+    if(result!=LIBUSB_SUCCESS) {libusb_close(opened);goto done;}
+    // Explicitly select the validated alternate setting. Failure rolls back.
+    result=libusb_set_interface_alt_setting(opened,0,0);
+    if(result!=LIBUSB_SUCCESS) {
+        (void)libusb_release_interface(opened,0);
+        libusb_close(opened);goto done;
+    }
+    *handle=opened;
+done:
+    libusb_free_device_list(devices,1);
+    return result;
+}
+int usb_test_disconnect(libusb_device_handle* handle)
+{
+    if(!handle) return LIBUSB_ERROR_INVALID_PARAM;
+    int result=libusb_release_interface(handle,0);
+    libusb_close(handle);
+    return result;
+}

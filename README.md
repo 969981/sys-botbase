@@ -166,6 +166,10 @@ The test-only PendingTransferRegistry atomically closes admission, snapshots act
 
 The Linux test-only native shim allocates real libusb transfer objects, attaches a pinned C# buffer and rooted callback, checks outgoing bytes in C and invokes the callback through the native function pointer with synthetic completion data. The bridge combines FrameSession, TransferLifetime and PendingTransferRegistry, verifying a 128KiB frame, timeout/cancel/disconnect mapping and cleanup on synthetic submit failure or rejected admission. No device is opened or claimed, no libusb_submit_transfer is called, and no production adapter or hardware throughput claim is made. The test uses the Linux Cdecl callback ABI; Windows requires independent validation.
 
+### Native connection prototype
+
+The test-only Linux C shim includes a connection candidate path using VID/PID 057E:3000, the legacy last physical port selector, configuration 1 and interface 0 alternate 0 with bulk endpoints 0x81/0x01. It rejects ambiguous devices and validates descriptors before opening, refuses to change an active configuration or detach a driver, claims interface and selects alternate 0, with rollback on failure. CI exercises only a no-discovery context and synthetic descriptor fixtures; actual open/claim/alternate selection has not been exercised. A separate managed ConnectionDrain model waits for all transfer cleanup, stops/joins event pump, then releases interface, closes device and frees context. Failed pump shutdown retains later resources. No production integration, no native device submission, no hardware certification.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.
