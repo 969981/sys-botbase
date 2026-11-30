@@ -1,5 +1,7 @@
 #include <switch.h>
-#define MAX_LINE_LENGTH 344 * 32 * 2
+#define MAX_LINE_LENGTH (344 * 32 * 2)
+// USB uses a separate length-prefixed frame; keep its allocation bounded.
+#define MAX_USB_COMMAND_LENGTH (1024 * 1024)
 
 extern u64 mainLoopSleepTime;
 extern bool debugResultCodes;

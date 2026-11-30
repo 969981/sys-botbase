@@ -29,31 +29,48 @@ bool initflag = 0;
 u8* workmem = NULL;
 size_t workmem_size = 0x1000;
 
-void attach()
+void detach(void)
+{
+    Handle old = debughandle;
+    debughandle = 0;
+    if (old != 0)
+        svcCloseHandle(old);
+}
+
+bool attachProcess(u64 pid)
+{
+    detach();
+    if (pid == 0)
+        return false;
+    Handle next = 0;
+    Result rc = svcDebugActiveProcess(&next, pid);
+    if (R_FAILED(rc)) {
+        if (debugResultCodes)
+            printf("svcDebugActiveProcess: %d\n", rc);
+        return false;
+    }
+    debughandle = next;
+    return true;
+}
+
+void attach(void)
 {
     u64 pid = 0;
     Result rc = pmdmntGetApplicationProcessId(&pid);
-    if (R_FAILED(rc) && debugResultCodes)
-        printf("pmdmntGetApplicationProcessId: %d\n", rc);
-
-    if (debughandle != 0)
-        svcCloseHandle(debughandle);
-
-    rc = svcDebugActiveProcess(&debughandle, pid);
-    if (R_FAILED(rc) && debugResultCodes)
-        printf("svcDebugActiveProcess: %d\n", rc);
-}
-
-void detach() {
-    if (debughandle != 0)
-        svcCloseHandle(debughandle);
+    if (R_FAILED(rc)) {
+        detach();
+        if (debugResultCodes)
+            printf("pmdmntGetApplicationProcessId: %d\n", rc);
+        return;
+    }
+    attachProcess(pid);
 }
 
 u64 getMainNsoBase(u64 pid) {
     LoaderModuleInfo proc_modules[2];
     s32 numModules = 0;
     Result rc = ldrDmntGetProcessModuleInfo(pid, proc_modules, 2, &numModules);
-    if (R_FAILED(rc)) {
+    if (R_FAILED(rc) || numModules <= 0) {
         if (debugResultCodes)
             printf("ldrDmntGetProcessModuleInfo: %d\n", rc);
         return 0;
@@ -71,7 +88,7 @@ u64 getMainNsoBase(u64 pid) {
 
 u64 getHeapBase(Handle handle) {
     u64 heap_base = 0;
-    Result rc = svcGetInfo(&heap_base, InfoType_HeapRegionAddress, debughandle, 0);
+    Result rc = svcGetInfo(&heap_base, InfoType_HeapRegionAddress, handle, 0);
     if (R_FAILED(rc) && debugResultCodes)
         printf("svcGetInfo: %d\n", rc);
 
@@ -88,7 +105,7 @@ u64 getTitleId(u64 pid) {
 
 u64 GetTitleVersion(u64 pid) {
     u64 titleV = 0;
-    s32 out;
+    s32 out = 0;
 
     Result rc = nsInitialize();
     if (R_FAILED(rc))
@@ -104,7 +121,8 @@ u64 GetTitleVersion(u64 pid) {
     rc = nsListApplicationContentMetaStatus(getTitleId(pid), 0, MetaStatus, 100, &out);
     if (R_FAILED(rc) && debugResultCodes)
         printf("nsListApplicationContentMetaStatus: %d\n", rc);
-    for (int i = 0; i < out; i++) {
+    if (R_FAILED(rc)) out = 0;
+    for (int i = 0; i < out && i < 100; i++) {
         if (titleV < MetaStatus[i].version) titleV = MetaStatus[i].version;
     }
 
@@ -133,7 +151,7 @@ void getBuildID(MetaData* meta, u64 pid) {
     LoaderModuleInfo proc_modules[2];
     s32 numModules = 0;
     Result rc = ldrDmntGetProcessModuleInfo(pid, proc_modules, 2, &numModules);
-    if (R_FAILED(rc)) {
+    if (R_FAILED(rc) || numModules <= 0) {
         if (debugResultCodes)
             printf("ldrDmntGetProcessModuleInfo: %d\n", rc);
         memset(meta->buildID, 0, 0x20);
@@ -151,8 +169,7 @@ void getBuildID(MetaData* meta, u64 pid) {
 }
 
 MetaData getMetaData() {
-    MetaData meta;
-    attach();
+    MetaData meta = {0};
     u64 pid = 0;
     Result rc = pmdmntGetApplicationProcessId(&pid);
     if (R_FAILED(rc)) {
@@ -163,6 +180,7 @@ MetaData getMetaData() {
         return meta;
     }
 
+    if (!attachProcess(pid)) return meta;
     meta.main_nso_base = getMainNsoBase(pid);
     meta.heap_base = getHeapBase(debughandle);
     meta.titleID = getTitleId(pid);
@@ -255,140 +273,140 @@ void poke(u64 offset, u64 size, u8* val)
 
 void writeMem(u64 offset, u64 size, u8* val)
 {
+    if (debughandle == 0 || !val || size == 0 || size > UINT64_MAX - offset) return;
     Result rc = svcWriteDebugProcessMemory(debughandle, val, offset, size);
     if (R_FAILED(rc) && debugResultCodes)
         printf("svcWriteDebugProcessMemory: %d\n", rc);
 }
 
+void sendReadFailure(void)
+{
+    if (usb) {
+        USBResponse empty = {0};
+        sendUsbResponse(empty);
+    } else {
+        printf("\n");
+    }
+}
+
+static bool validReadRange(u64 address, u64 size)
+{
+    return size <= SIZE_MAX && size <= UINT64_MAX - address;
+}
+
+static void sendReadData(u8* data, u64 size)
+{
+    if (usb) {
+        USBResponse result = { .size = size, .data = data };
+        sendUsbResponse(result);
+    } else {
+        for (u64 i = 0; i < size; i++)
+            printf("%02X", data[i]);
+        printf("\n");
+    }
+}
+
 void peek(u64 offset, u64 size)
 {
-    u8* out = malloc(sizeof(u8) * size);
-    if (out == NULL) {
-        printf("\n");
+    if (!validReadRange(offset, size) || (usb && size > UINT32_MAX)) {
+        sendReadFailure();
+        return;
+    }
+    if (size == 0) {
+        sendReadFailure();
+        return;
+    }
+    u8* out = malloc((size_t)size);
+    if (!out) {
+        sendReadFailure();
         return;
     }
     attach();
     Result rc = readMem(out, offset, size);
-    if (R_FAILED(rc))
-    {
-        if (!usb)
-            printf("\n");
-        detach();
-        free(out);
-        return;
-    }
-
     detach();
-    if (usb)
-    {
-        response.size = size;
-        response.data = &out[0];
-        sendUsbResponse(response);
-    }
-    else
-	{
-		u64 i;
-		for (i = 0; i < size; i++)
-			printf("%02X", out[i]);
-        printf("\n");
-	}
+    if (R_FAILED(rc)) sendReadFailure();
+    else sendReadData(out, size);
     free(out);
 }
 
 void peekInfinite(u64 offset, u64 size)
 {
-    u64 sizeRemainder = size;
-    u64 totalFetched = 0;
-    u64 i;
-    u8* out = malloc(sizeof(u8) * MAX_LINE_LENGTH);
-    u8* usbOut = malloc(size);
-    if (out == NULL || usbOut == NULL) {
-        // add USB handling
-        printf("\n");
+    if (!validReadRange(offset, size) || (usb && size > UINT32_MAX) || size == 0) {
+        sendReadFailure();
         return;
     }
-
+    // Wi-Fi streams chunks; only USB needs a full response buffer.
+    u8* out = malloc(usb ? (size_t)size : (size_t)(size < MAX_LINE_LENGTH ? size : MAX_LINE_LENGTH));
+    if (!out) {
+        sendReadFailure();
+        return;
+    }
     attach();
-    while (sizeRemainder > 0)
-    {
-        u64 thisBuffersize = sizeRemainder > MAX_LINE_LENGTH ? MAX_LINE_LENGTH : sizeRemainder;
-        sizeRemainder -= thisBuffersize;
-        Result rc = readMem(out, offset + totalFetched, thisBuffersize);
-        if (R_FAILED(rc))
-        {
-            if (!usb)
-                printf("\n");
+    u64 fetched = 0;
+    while (fetched < size) {
+        u64 chunk = size - fetched;
+        if (chunk > MAX_LINE_LENGTH) chunk = MAX_LINE_LENGTH;
+        u8* dest = usb ? out + fetched : out;
+        Result rc = readMem(dest, offset + fetched, chunk);
+        if (R_FAILED(rc)) {
             detach();
             free(out);
-            free(usbOut);
+            sendReadFailure();
             return;
         }
-
-        for (i = 0; i < thisBuffersize; i++)
-        {
-            if (usb)
-                usbOut[totalFetched + i] = out[i];
-            else printf("%02X", out[i]);
+        if (!usb) {
+            for (u64 i = 0; i < chunk; i++)
+                printf("%02X", out[i]);
         }
-
-        totalFetched += thisBuffersize;
+        fetched += chunk;
     }
-
     detach();
-    if (usb)
-    {
-        response.size = size;
-        response.data = &usbOut[0];
-        sendUsbResponse(response);
-    }
+    if (usb) sendReadData(out, size);
     else printf("\n");
-
     free(out);
-    free(usbOut);
 }
 
 void peekMulti(u64* offset, u64* size, u64 count)
 {
     u64 totalSize = 0;
-    for (int i = 0; i < count; i++)
+    for (u64 i = 0; i < count; i++) {
+        if (!validReadRange(offset[i], size[i]) || size[i] > SIZE_MAX - totalSize) {
+            sendReadFailure();
+            return;
+        }
         totalSize += size[i];
-
-    u8* out = malloc(sizeof(u8) * totalSize);
+    }
+    if (totalSize == 0 || (usb && totalSize > UINT32_MAX)) {
+        sendReadFailure();
+        return;
+    }
+    u8* out = malloc((size_t)totalSize);
+    if (!out) {
+        sendReadFailure();
+        return;
+    }
     u64 ofs = 0;
     attach();
-    for (int i = 0; i < count; i++)
-    {
+    for (u64 i = 0; i < count; i++) {
+        if (size[i] == 0) continue;
         Result rc = readMem(out + ofs, offset[i], size[i]);
-        if (R_FAILED(rc))
-        {
-            if (!usb)
-                printf("\n");
+        if (R_FAILED(rc)) {
             detach();
             free(out);
+            sendReadFailure();
             return;
         }
         ofs += size[i];
     }
-
     detach();
-    if (usb)
-    {
-        response.size = totalSize;
-        response.data = &out[0];
-        sendUsbResponse(response);
-	}
-	else
-	{
-		u64 i;
-		for (i = 0; i < totalSize; i++)
-			printf("%02X", out[i]);
-        printf("\n");
-	}
+    sendReadData(out, totalSize);
     free(out);
 }
 
 Result readMem(u8* out, u64 offset, u64 size)
 {
+    if (debughandle == 0 || !out || size == 0 || !validReadRange(offset, size))
+        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
     Result rc = svcReadDebugProcessMemory(out, debughandle, offset, size);
     if (R_FAILED(rc) && debugResultCodes)
         printf("svcReadDebugProcessMemory: %d\n", rc);
@@ -450,42 +468,38 @@ void reverseArray(u8* arr, int start, int end)
     }
 }
 
+static bool addSignedOffset(u64 base, s64 delta, u64* result)
+{
+    if (delta >= 0) {
+        if ((u64)delta > UINT64_MAX - base) return false;
+        *result = base + (u64)delta;
+    } else {
+        u64 magnitude = (u64)(-(delta + 1)) + 1;
+        if (magnitude > base) return false;
+        *result = base - magnitude;
+    }
+    return true;
+}
+
 u64 followMainPointer(s64* jumps, size_t count)
 {
-    u64 offset;
-    u64 size = sizeof offset;
-    u8* out = malloc(size);
-    MetaData meta = getMetaData();
-    if (meta.main_nso_base == 0)
+    if (!jumps || count == 0) return 0;
+    u64 pid = 0, offset = 0, address = 0;
+    if (R_FAILED(pmdmntGetApplicationProcessId(&pid)) || !attachProcess(pid))
         return 0;
-
-    attach();
-    Result rc = readMem(out, meta.main_nso_base + jumps[0], size);
-    if (R_FAILED(rc))
-    {
+    offset = getMainNsoBase(pid);
+    if (!offset) {
         detach();
-        free(out);
         return 0;
     }
-    offset = *(u64*)out;
-
-    int i;
-    for (i = 1; i < count; ++i)
-    {
-        rc = readMem(out, offset + jumps[i], size);
-        if (R_FAILED(rc))
-        {
+    for (size_t i = 0; i < count; i++) {
+        if (!addSignedOffset(offset, jumps[i], &address) ||
+            R_FAILED(readMem((u8*)&offset, address, sizeof offset)) || offset == 0) {
             detach();
-            free(out);
             return 0;
         }
-        offset = *(u64*)out;
-        // This traversal resulted in an error
-        if (offset == 0)
-            break;
     }
     detach();
-    free(out);
     return offset;
 }
 

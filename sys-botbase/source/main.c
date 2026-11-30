@@ -7,6 +7,7 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <math.h>
+#include <ctype.h>
 #include <switch.h>
 #include "commands.h"
 #include "args.h"
@@ -162,6 +163,7 @@ bool echoCommands = false;
 void makeTouch(HidTouchState* state, u64 sequentialCount, u64 holdTime, bool hold)
 {
     mutexLock(&touchMutex);
+    free(currentTouchEvent.states);
     memset(&currentTouchEvent, 0, sizeof(currentTouchEvent));
     currentTouchEvent.states = state;
     currentTouchEvent.sequentialCount = sequentialCount;
@@ -174,6 +176,7 @@ void makeTouch(HidTouchState* state, u64 sequentialCount, u64 holdTime, bool hol
 void makeKeys(HiddbgKeyboardAutoPilotState* states, u64 sequentialCount)
 {
     mutexLock(&keyMutex);
+    free(currentKeyEvent.states);
     memset(&currentKeyEvent, 0, sizeof(currentKeyEvent));
     currentKeyEvent.states = states;
     currentKeyEvent.sequentialCount = sequentialCount;
@@ -184,6 +187,7 @@ void makeKeys(HiddbgKeyboardAutoPilotState* states, u64 sequentialCount)
 void makeClickSeq(char* seq)
 {
     mutexLock(&clickMutex);
+    free(currentClick);
     currentClick = seq;
     mutexUnlock(&clickMutex);
 }
@@ -209,7 +213,8 @@ int argmain(int argc, char** argv)
 
         u64 offset = parseStringToInt(argv[1]);
         u64 size = parseStringToInt(argv[2]);
-        peekInfinite(meta.heap_base + offset, size);
+        if (offset > UINT64_MAX - meta.heap_base) sendReadFailure();
+        else peekInfinite(meta.heap_base + offset, size);
     }
 
     if (!strcmp(argv[0], "peekMulti"))
@@ -230,7 +235,9 @@ int argmain(int argc, char** argv)
 
         for (int i = 0; i < itemCount; ++i)
         {
-            offsets[i] = meta.heap_base + parseStringToInt(argv[(i * 2) + 1]);
+            u64 relative = parseStringToInt(argv[(i * 2) + 1]);
+            if (relative > UINT64_MAX - meta.heap_base) { sendReadFailure(); return 0; }
+            offsets[i] = meta.heap_base + relative;
             sizes[i] = parseStringToInt(argv[(i * 2) + 2]);
         }
         peekMulti(offsets, sizes, itemCount);
@@ -277,7 +284,8 @@ int argmain(int argc, char** argv)
 
         u64 offset = parseStringToInt(argv[1]);
         u64 size = parseStringToInt(argv[2]);
-        peekInfinite(meta.main_nso_base + offset, size);
+        if (offset > UINT64_MAX - meta.main_nso_base) sendReadFailure();
+        else peekInfinite(meta.main_nso_base + offset, size);
     }
 
     if (!strcmp(argv[0], "peekMainMulti"))
@@ -298,7 +306,9 @@ int argmain(int argc, char** argv)
 
         for (int i = 0; i < itemCount; ++i)
         {
-            offsets[i] = meta.main_nso_base + parseStringToInt(argv[(i * 2) + 1]);
+            u64 relative = parseStringToInt(argv[(i * 2) + 1]);
+            if (relative > UINT64_MAX - meta.main_nso_base) { sendReadFailure(); return 0; }
+            offsets[i] = meta.main_nso_base + relative;
             sizes[i] = parseStringToInt(argv[(i * 2) + 2]);
         }
         peekMulti(offsets, sizes, itemCount);
@@ -825,57 +835,63 @@ int argmain(int argc, char** argv)
         for (int i = 2; i < argc - 1; i++)
             jumps[i - 2] = parseStringToSignedLong(argv[i]);
         u64 solved = followMainPointer(jumps, count);
-        solved += finalJump;
-        peek(solved, size);
+        if (!solved) { sendReadFailure(); return 0; }
+        u64 magnitude = finalJump < 0 ? (u64)(-(finalJump + 1)) + 1 : (u64)finalJump;
+        if (finalJump < 0 ? magnitude > solved : magnitude > UINT64_MAX - solved) { sendReadFailure(); return 0; }
+        peek(finalJump < 0 ? solved - magnitude : solved + magnitude, size);
     }
 
-    // pointerPeekMulti <amount of bytes in hex or dec> <first (main) jump> <additional jumps> <final jump in pointerexpr> split by asterisks (*)
-    // warning: no validation
+    // Existing legacy syntax: size and signed jumps, separated by '*'.
     if (!strcmp(argv[0], "pointerPeekMulti"))
     {
-        if (argc < 4)
-            return 0;
-
-        // we guess a max of 40 for now
-        u64 offsets[40];
-        u64 sizes[40];
-        u64 itemCount = 0;
-
-        u64 currIndex = 1;
-        u64 lastIndex = 1;
-
-        while (currIndex < argc)
-        {
-            // count first
-            char* thisArg = argv[currIndex];
-            while (strcmp(thisArg, "*"))
-            {
-                currIndex++;
-                if (currIndex < argc)
-                    thisArg = argv[currIndex];
-                else
-                    break;
+        u64 offsets[40], sizes[40], itemCount = 0;
+        int first = 1;
+        while (first < argc) {
+            int end = first;
+            while (end < argc && strcmp(argv[end], "*") != 0) end++;
+            if (end - first < 3 || itemCount >= 40 || (end == argc - 1 && !strcmp(argv[end], "*"))) {
+                sendReadFailure();
+                return 0;
             }
-
-            u64 thisCount = currIndex - lastIndex;
-
-            s64 finalJump = parseStringToSignedLong(argv[currIndex - 1]);
-            u64 size = parseStringToSignedLong(argv[lastIndex]);
-            u64 count = thisCount - 2;
-            s64 jumps[count];
-            for (int i = 1; i < count + 1; i++)
-                jumps[i - 1] = parseStringToSignedLong(argv[i + lastIndex]);
-            u64 solved = followMainPointer(jumps, count);
-            solved += finalJump;
-
-            offsets[itemCount] = solved;
-            sizes[itemCount] = size;
-            itemCount++;
-            currIndex++;
-            lastIndex = currIndex;
+            char* stop;
+            errno = 0;
+            u64 size = strtoull(argv[first], &stop,
+                !strncmp(argv[first], "0x", 2) || !strncmp(argv[first], "0X", 2) ? 16 : 10);
+            if (errno || stop == argv[first] || *stop || argv[first][0] == '-' || size == 0) {
+                sendReadFailure();
+                return 0;
+            }
+            size_t count = (size_t)(end - first - 2);
+            s64* jumps = malloc(count * sizeof(*jumps));
+            if (!jumps) {
+                sendReadFailure();
+                return 0;
+            }
+            bool valid = true;
+            s64 finalJump = 0;
+            for (int i = first + 1; i < end; i++) {
+                const char* num = argv[i];
+                const char* digits = (*num == '+' || *num == '-') ? num + 1 : num;
+                errno = 0;
+                s64 jump = strtoll(num, &stop,
+                    !strncmp(digits, "0x", 2) || !strncmp(digits, "0X", 2) ? 16 : 10);
+                if (errno || stop == num || *stop) { valid = false; break; }
+                if (i == end - 1) finalJump = jump;
+                else jumps[i - first - 1] = jump;
+            }
+            u64 solved = valid ? followMainPointer(jumps, count) : 0;
+            free(jumps);
+            u64 magnitude = finalJump < 0 ? (u64)(-(finalJump + 1)) + 1 : (u64)finalJump;
+            if (!solved || (finalJump < 0 ? magnitude > solved : magnitude > UINT64_MAX - solved)) {
+                sendReadFailure();
+                return 0;
+            }
+            offsets[itemCount] = finalJump < 0 ? solved - magnitude : solved + magnitude;
+            sizes[itemCount++] = size;
+            first = end + 1;
         }
-
-        peekMulti(offsets, sizes, itemCount);
+        if (!itemCount) sendReadFailure();
+        else peekMulti(offsets, sizes, itemCount);
     }
 
     // pointerPoke <data to be sent> <first (main) jump> <additional jumps> <final jump in pointerexpr>
@@ -1242,25 +1258,51 @@ int argmain(int argc, char** argv)
     return 0;
 }
 
-void add_to_pfds(struct pollfd* pfds[], int newfd, int* fd_count, int* fd_size)
+typedef struct ClientInput {
+    int fd;
+    size_t used;
+    char line[MAX_LINE_LENGTH];
+    struct ClientInput* next;
+} ClientInput;
+
+static bool add_to_pfds(struct pollfd** pfds, int newfd, int* count, int* capacity)
 {
-    if (*fd_count == *fd_size) {
-        *fd_size *= 2;
-
-        *pfds = realloc(*pfds, sizeof(**pfds) * (*fd_size));
+    if (*count == *capacity) {
+        if (*capacity > 1024) return false;
+        int next = *capacity * 2;
+        struct pollfd* grown = realloc(*pfds, sizeof(**pfds) * (size_t)next);
+        if (!grown) return false;
+        *pfds = grown;
+        *capacity = next;
     }
-
-    (*pfds)[*fd_count].fd = newfd;
-    (*pfds)[*fd_count].events = POLLIN;
-
-    (*fd_count)++;
+    (*pfds)[*count] = (struct pollfd){ .fd = newfd, .events = POLLIN };
+    (*count)++;
+    return true;
 }
 
-void del_from_pfds(struct pollfd pfds[], int i, int* fd_count)
+static void del_from_pfds(struct pollfd* pfds, int i, int* count)
 {
-    pfds[i] = pfds[*fd_count - 1];
+    pfds[i] = pfds[--(*count)];
+}
 
-    (*fd_count)--;
+static ClientInput* findClient(ClientInput* head, int fd)
+{
+    for (; head; head = head->next) if (head->fd == fd) return head;
+    return NULL;
+}
+
+static void dropClient(ClientInput** head, int fd)
+{
+    while (*head) {
+        if ((*head)->fd == fd) {
+            ClientInput* old = *head;
+            *head = old->next;
+            free(old);
+            break;
+        }
+        head = &(*head)->next;
+    }
+    close(fd);
 }
 
 int main()
@@ -1309,6 +1351,7 @@ int main()
         threadClose(&keyboardThread);
         clickThreadState = 1;
         threadWaitForExit(&clickThread);
+        threadClose(&clickThread);
     }
 
     clearFreezes();
@@ -1318,83 +1361,74 @@ int main()
 
 void wifiMainLoop()
 {
-    char* linebuf = malloc(sizeof(char) * MAX_LINE_LENGTH);
-
-    int c = sizeof(struct sockaddr_in);
-    struct sockaddr_in client;
-
-    struct pollfd* pfds = malloc(sizeof * pfds * fd_size);
-
+    struct pollfd* pfds = calloc((size_t)fd_size, sizeof(*pfds));
+    if (!pfds) return;
+    ClientInput* clients = NULL;
     int listenfd = setupServerSocket();
-    pfds[0].fd = listenfd;
-    pfds[0].events = POLLIN;
+    pfds[0] = (struct pollfd){ .fd = listenfd, .events = POLLIN };
     fd_count = 1;
-
-    int newfd;
-    int fr_count = 0;
-
     flashLed();
 
-    while (true)
-    {
-        poll(pfds, fd_count, -1);
+    while (true) {
+        int ready = poll(pfds, fd_count, -1);
+        if (ready <= 0) continue;
         mutexLock(&freezeMutex);
-        for (int i = 0; i < fd_count; i++)
-        {
-            if (pfds[i].revents & POLLIN)
-            {
-                if (pfds[i].fd == listenfd)
-                {
-                    newfd = accept(listenfd, (struct sockaddr*)&client, (socklen_t*)&c);
-                    if (newfd != -1)
-                    {
-                        add_to_pfds(&pfds, newfd, &fd_count, &fd_size);
-                    }
-                    else {
-                        svcSleepThread(1e+9L);
-                        close(listenfd);
-                        listenfd = setupServerSocket();
-                        pfds[0].fd = listenfd;
-                        pfds[0].events = POLLIN;
-                        break;
+        for (int i = 0; i < fd_count; ) {
+            short events = pfds[i].revents;
+            int fd = pfds[i].fd;
+            if (fd == listenfd) {
+                if (events & POLLIN) {
+                    struct sockaddr_in client;
+                    socklen_t length = sizeof client;
+                    int newfd = accept(listenfd, (struct sockaddr*)&client, &length);
+                    if (newfd >= 0) {
+                        ClientInput* input = calloc(1, sizeof(*input));
+                        if (!input || !add_to_pfds(&pfds, newfd, &fd_count, &fd_size)) {
+                            free(input);
+                            close(newfd);
+                        } else {
+                            input->fd = newfd;
+                            input->next = clients;
+                            clients = input;
+                        }
                     }
                 }
-                else
-                {
-                    bool readEnd = false;
-                    int readBytesSoFar = 0;
-                    while (!readEnd) {
-                        int len = recv(pfds[i].fd, &linebuf[readBytesSoFar], 1, 0);
-                        if (len <= 0)
-                        {
-                            close(pfds[i].fd);
-                            del_from_pfds(pfds, i, &fd_count);
-                            readEnd = true;
-                        }
-                        else
-                        {
-                            readBytesSoFar += len;
-                            if (linebuf[readBytesSoFar - 1] == '\n') {
-                                readEnd = true;
-                                linebuf[readBytesSoFar - 1] = 0;
-
-                                fflush(stdout);
-                                dup2(pfds[i].fd, STDOUT_FILENO);
-
-                                parseArgs(linebuf, &argmain);
-
-                                if (echoCommands) {
-                                    printf("%s\n", linebuf);
-                                }
-                            }
-                        }
-                    }
+                if (events & (POLLERR | POLLHUP | POLLNVAL)) {
+                    close(listenfd);
+                    listenfd = setupServerSocket();
+                    pfds[0] = (struct pollfd){ .fd = listenfd, .events = POLLIN };
+                }
+                i++;
+                continue;
+            }
+            bool closed = false;
+            if (events & POLLIN) {
+                ClientInput* input = findClient(clients, fd);
+                char chunk[4096];
+                int len = recv(fd, chunk, sizeof chunk, 0);
+                if (len <= 0 || !input) closed = true;
+                else for (int j = 0; j < len; j++) {
+                    if (chunk[j] == '\n') {
+                        input->line[input->used] = 0;
+                        fflush(stdout);
+                        if (dup2(fd, STDOUT_FILENO) < 0) { closed = true; break; }
+                        parseArgs(input->line, &argmain);
+                        if (echoCommands) printf("%s\n", input->line);
+                        input->used = 0;
+                        fflush(stdout);
+                    } else if (input->used >= sizeof(input->line) - 1 || chunk[j] == '\0') {
+                        // Invalid frame: disconnect rather than parse a truncated command.
+                        closed = true;
+                        break;
+                    } else input->line[input->used++] = chunk[j];
                 }
             }
+            if (closed || (events & (POLLERR | POLLNVAL)) || ((events & POLLHUP) && !(events & POLLIN))) {
+                dropClient(&clients, fd);
+                del_from_pfds(pfds, i, &fd_count);
+            } else i++;
         }
-        fr_count = getFreezeCount(false);
-        if (fr_count == 0)
-            freeze_thr_state = Idle;
+        if (getFreezeCount(false) == 0) freeze_thr_state = Idle;
         mutexUnlock(&freezeMutex);
         svcSleepThread(mainLoopSleepTime * 1e+6L);
     }
@@ -1402,51 +1436,50 @@ void wifiMainLoop()
 
 void usbMainLoop()
 {
-    USBResponse response;
-    int fr_count = 0;
-
     flashLed();
-    while (true)
-    {
-        int lenUSB;
-        size_t len = usbCommsRead(&lenUSB, sizeof(lenUSB)); //Should use malloc
-        if (len <= 0)
-        {
+    while (true) {
+        u32 declared = 0;
+        size_t len = usbCommsRead(&declared, sizeof declared);
+        if (len != sizeof declared || declared < 3 || declared > MAX_USB_COMMAND_LENGTH) {
+            // No safe resynchronization marker exists in the legacy stream.
+            // Reset the transport rather than interpreting leftover payload as a header.
+            if (len != 0) {
+                usbCommsExit();
+                if (R_FAILED(usbCommsInitialize())) return;
+            }
             svcSleepThread(mainLoopSleepTime * 1e+6L);
             continue;
         }
 
-        char linebufUSB[lenUSB + 1];
+        char* line = malloc((size_t)declared + 1);
+        if (!line) {
+            usbCommsExit();
+            if (R_FAILED(usbCommsInitialize())) return;
+            continue;
+        }
+        memset(line, 0, (size_t)declared + 1);
+        len = usbCommsRead(line, declared);
+        // Legacy SysBot.Base sends declared = command bytes + 2 but may omit CRLF.
+        // Also accept senders that transmit the full declared frame.
+        if (len != declared && len != declared - 2) {
+            free(line);
+            usbCommsExit();
+            if (R_FAILED(usbCommsInitialize())) return;
+            continue;
+        }
+        line[declared - 2] = '\r';
+        line[declared - 1] = '\n';
+        line[declared] = 0;
+
         mutexLock(&freezeMutex);
-        for (int i = 0; i < lenUSB + 1; i++)
-            linebufUSB[i] = 0;
-
-        len = usbCommsRead(&linebufUSB, lenUSB);
-        bool failed = lenUSB - 2 > sizeof(linebufUSB) || len <= 0;
-        if (failed)
-        {
-            svcSleepThread(mainLoopSleepTime * 1e+6L);
-            mutexUnlock(&freezeMutex);
-            continue;
-        }
-
-        //Adds necessary escape characters for parser
-        linebufUSB[lenUSB - 1] = '\n';
-        linebufUSB[lenUSB - 2] = '\r';
-
         fflush(stdout);
-        parseArgs(linebufUSB, &argmain);
-
-        if (echoCommands)
-        {
-            response.size = sizeof(linebufUSB);
-            response.data = &linebufUSB;
-            sendUsbResponse(response);
+        parseArgs(line, &argmain);
+        if (echoCommands) {
+            USBResponse reply = { .size = (u64)declared + 1, .data = line };
+            sendUsbResponse(reply);
         }
-
-        fr_count = getFreezeCount(false);
-        if (fr_count == 0)
-            freeze_thr_state = Idle;
+        free(line);
+        if (getFreezeCount(false) == 0) freeze_thr_state = Idle;
         mutexUnlock(&freezeMutex);
         svcSleepThread(mainLoopSleepTime * 1e+6L);
     }
@@ -1514,12 +1547,13 @@ while (1)
         mutexLock(&freezeMutex);
     }
 
-    if (heap_base > 0)
+    u64 currentPid = 0;
+    if (heap_base > 0 && R_SUCCEEDED(pmdmntGetApplicationProcessId(&currentPid)) && currentPid == pid && attachProcess(pid))
     {
-        attach();
+        heap_base = getHeapBase(debughandle);
         for (int j = 0; j < FREEZE_DIC_LENGTH; j++)
         {
-            if (freezes[j].state == 1 && freezes[j].titleId == tid_now)
+            if (heap_base > 0 && freezes[j].state == 1 && freezes[j].titleId == tid_now)
             {
                 writeMem(heap_base + freezes[j].address, freezes[j].size, freezes[j].vData);
             }
@@ -1544,6 +1578,7 @@ void sub_touch(void* arg)
             mutexLock(&touchMutex); // don't allow any more assignments to the touch var (will lock the main thread)
             touch(touchPtr->states, touchPtr->sequentialCount, touchPtr->holdTime, touchPtr->hold, &touchToken);
             free(touchPtr->states);
+            touchPtr->states = NULL;
             touchPtr->state = 0;
             mutexUnlock(&touchMutex);
         }
@@ -1567,6 +1602,7 @@ void sub_key(void* arg)
             mutexLock(&keyMutex);
             key(keyPtr->states, keyPtr->sequentialCount);
             free(keyPtr->states);
+            keyPtr->states = NULL;
             keyPtr->state = 0;
             mutexUnlock(&keyMutex);
         }
@@ -1601,13 +1637,16 @@ void sub_click(void* arg)
 
 bool isUSB()
 {
-    char str[4];
+    char str[16] = {0};
     FILE* config = fopen("sdmc:/atmosphere/contents/430000000000000B/config.cfg", "r");
     if (config)
     {
-        fscanf(config, "%[^\n]", str);
+        bool read = fgets(str, sizeof str, config) != NULL;
         fclose(config);
-        if (strcmp(strlwr(str), "wifi") == 0)
+        if (!read) return true;
+        str[strcspn(str, "\r\n")] = 0;
+        for (char* p = str; *p; p++) *p = (char)tolower((unsigned char)*p);
+        if (strcmp(str, "wifi") == 0)
             return false;
     }
     return true;
@@ -1621,8 +1660,8 @@ bool handle_connection()
         rc = usbCommsInitialize();
     else rc = socketInitializeDefault();
 
-    fsExit();
     fsdevUnmountAll();
+    fsExit();
 
     if (R_FAILED(rc))
         return false;
@@ -1654,6 +1693,7 @@ bool isConnectedToInternet(USBResponse* response)
         return false;
     }
 
+    nifmExit();
     return true;
 }
 

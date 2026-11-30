@@ -2,30 +2,34 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Bound argument vectors before handlers allocate legacy stack arrays.
+#define MAX_COMMAND_ARGS 4096
+
 int parseArgs(char* origargstr, int (*callback)(int, char**))
 {
-    char* argstr = malloc(strlen(origargstr) + 1);
-    memcpy(argstr, origargstr, strlen(origargstr) + 1);
+    char* argstr = strdup(origargstr);
+    if (!argstr) return -1;
+    size_t capacity = 1;
+    for (const char* p = origargstr; *p; p++)
+        if (*p == ' ' || *p == '\r' || *p == '\n') {
+            if (capacity < MAX_COMMAND_ARGS) capacity++;
+        }
+    char** argv = malloc(capacity * sizeof(*argv));
+    if (!argv) {
+        free(argstr);
+        return -1;
+    }
     int argc = 0;
-
-    char* tmpstr = malloc(strlen(argstr) + 1);
-    memcpy(tmpstr, argstr, strlen(argstr) + 1);
-    for (char* p = strtok(tmpstr, " \r\n"); p != NULL; p = strtok(NULL, " \r\n")) {
-        argc++;
+    char* save = NULL;
+    for (char* p = strtok_r(argstr, " \r\n", &save); p; p = strtok_r(NULL, " \r\n", &save)) {
+        if (argc == MAX_COMMAND_ARGS) {
+            free(argv);
+            free(argstr);
+            return -1;
+        }
+        argv[argc++] = p;
     }
-    free(tmpstr);
-
-    if (argc == 0)
-    {
-        return (*callback)(argc, NULL);
-    }
-
-    char** argv = malloc(sizeof(char*) * argc);
-    int i = 0;
-    for (char* p = strtok(argstr, " \r\n"); p != NULL; p = strtok(NULL, " \r\n"))
-        argv[i++] = p;
-
-    int ret = (*callback)(argc, argv);
+    int ret = callback(argc, argc ? argv : NULL);
     free(argv);
     free(argstr);
     return ret;
