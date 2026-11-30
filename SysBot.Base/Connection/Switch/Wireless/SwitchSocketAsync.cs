@@ -376,6 +376,12 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
         return BitConverter.ToUInt64(offsetBytes, 0);
     }
 
+    public Task<byte[]> PointerPeekMultiAsync(IReadOnlyList<PointerReadRequest> requests, CancellationToken token = default)
+    {
+        var batch = PointerReadBatch.Build(requests, true);
+        return ReadBytesFromCmdAsync(batch.Command, batch.Length, token);
+    }
+
     public Task<byte[]> PointerPeek(int size, IEnumerable<long> jumps, CancellationToken token)
     {
         return ReadBytesFromCmdAsync(SwitchCommand.PointerPeek(jumps, size), size, token);

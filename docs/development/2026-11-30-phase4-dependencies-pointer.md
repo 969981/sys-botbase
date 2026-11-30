@@ -1,0 +1,9 @@
+# Phase 4A — dependency migration and opt-in pointer batch — 2026-11-30
+
+Prior ec35343 run 46345963304: all 6 jobs passed, 13 HEX cases, host optimized 8 MiB benchmark 332.125 ms vs 8.582 ms; baseline reflection 920/926 entries, zero missing/changed.
+
+- Upgrade NLog 5.4.0 -> 6.1.4, LibUsbDotNet 2.2.75 -> 3.0.224, matching pinned upstream kwsch/SysBot.NET 844c1f31face95bc8e1cfec9c9b7cbd9f7a62895. Retain .NET 10 and all legacy public byte[] signatures. USB 3.x adapter based on upstream API shape (UsbContext, cloned device, Error.Success, span I/O).
+- Preserve USB framing and original delay values; use transaction lock for built-in command/reply methods; validate header and payload progress, cap inbound response at 64 MiB, dispose device and clear endpoints on failures. Legacy raw separate Send/Read remains caller-coordinated. USB native library/driver availability and actual physical port mapping need hardware tests: 3.x topology last port is not guaranteed identical to 2.x registry Address; reject ambiguous matching rather than selecting another device. Upgrade dependency files together with SysBot.Base; replacement into existing hosts with old dependencies not yet certified.
+- Add native PointerPeekMultiAsync to both concrete async transports plus opt-in extension for unchanged ISwitchConnectionAsync. Extension defaults to sequential PointerPeek; explicit native mode only for known compatible firmware. 40 chains, <=64 offsets, <=1 MiB response, legacy command length bounded. No failed native request automatically retried. Preserve returned byte order. Existing APIs/defaults unchanged.
+- Extend TCP loopback with exact native syntax, fallback count, byte equality and invalid count guard. No real pointer traversal measured. API baseline and dependency manifest remain release gates.
+- Upstream command parity and consumer binary replacement are separate acceptance work; no hardware available here.

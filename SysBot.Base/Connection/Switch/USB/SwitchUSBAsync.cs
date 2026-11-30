@@ -20,8 +20,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.GetBotbaseVersion(false));
-            byte[] baseBytes = ReadBulkUSB();
+            byte[] baseBytes = ExchangeUSB(SwitchCommand.GetBotbaseVersion(false));
             return Encoding.UTF8.GetString(baseBytes).Trim('\0');
         }, token);
     }
@@ -30,8 +29,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.GetGameInfo(info, false));
-            byte[] baseBytes = ReadBulkUSB();
+            byte[] baseBytes = ExchangeUSB(SwitchCommand.GetGameInfo(info, false));
             return Encoding.UTF8.GetString(baseBytes).Trim('\0');
         }, token);
     }
@@ -40,8 +38,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.GetHeapBase(false));
-            byte[] baseBytes = ReadBulkUSB();
+            byte[] baseBytes = ExchangeUSB(SwitchCommand.GetHeapBase(false));
             return BitConverter.ToUInt64(baseBytes, 0);
         }, token);
     }
@@ -50,8 +47,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.GetMainNsoBase(false));
-            byte[] baseBytes = ReadBulkUSB();
+            byte[] baseBytes = ExchangeUSB(SwitchCommand.GetMainNsoBase(false));
             return BitConverter.ToUInt64(baseBytes, 0);
         }, token);
     }
@@ -60,8 +56,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.GetTitleID(false));
-            byte[] baseBytes = ReadBulkUSB();
+            byte[] baseBytes = ExchangeUSB(SwitchCommand.GetTitleID(false));
             return BitConverter.ToUInt64(baseBytes, 0).ToString("X16").Trim();
         }, token);
     }
@@ -70,8 +65,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.IsProgramRunning(pid, false));
-            byte[] baseBytes = ReadBulkUSB();
+            byte[] baseBytes = ExchangeUSB(SwitchCommand.IsProgramRunning(pid, false));
             return baseBytes.Length == 1 && BitConverter.ToBoolean(baseBytes, 0);
         }, token);
     }
@@ -80,8 +74,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.PixelPeek(false));
-            return PixelPeekUSB();
+            return ExchangeUSB(SwitchCommand.PixelPeek(false));
         }, token);
     }
 
@@ -89,8 +82,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.PointerAll(jumps, false));
-            byte[] baseBytes = ReadBulkUSB();
+            byte[] baseBytes = ExchangeUSB(SwitchCommand.PointerAll(jumps, false));
             return BitConverter.ToUInt64(baseBytes, 0);
         }, token);
     }
@@ -99,9 +91,15 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.PointerPeek(jumps, size, false));
-            return ReadBulkUSB();
+            return RequireLength(ExchangeUSB(SwitchCommand.PointerPeek(jumps, size, false)), size);
         }, token);
+    }
+
+    public Task<byte[]> PointerPeekMultiAsync(IReadOnlyList<PointerReadRequest> requests, CancellationToken token = default)
+    {
+        var batch = PointerReadBatch.Build(requests, false);
+        if (batch.Length == 0) return Task.FromResult(Array.Empty<byte>());
+        return Task.Run(() => RequireLength(ExchangeUSB(batch.Command), batch.Length), token);
     }
 
     public Task PointerPoke(byte[] data, IEnumerable<long> jumps, CancellationToken token)
@@ -113,8 +111,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(SwitchCommand.PointerRelative(jumps, false));
-            byte[] baseBytes = ReadBulkUSB();
+            byte[] baseBytes = ExchangeUSB(SwitchCommand.PointerRelative(jumps, false));
             return BitConverter.ToUInt64(baseBytes, 0);
         }, token);
     }
@@ -135,8 +132,7 @@ public sealed class SwitchUSBAsync(int Port) : SwitchUSB(Port), ISwitchConnectio
     {
         return Task.Run(() =>
         {
-            Send(command);
-            return ReadBulkUSB();
+            return ExchangeUSB(command);
         }, token);
     }
 
