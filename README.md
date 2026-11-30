@@ -128,6 +128,12 @@ SwitchUSB.ReadTransferSizeOverride (null by default) accepts 4096/8192/16384/327
 
 Linux-only `python3 tests/tcp-delay-diagnostic.py --report reports/tcp-delay-diagnostic.json` compares server TCP_NODELAY, receiver TCP_QUICKACK hints (default/delayed/quick), single vs split response writes (deliberate 1ms gap), and independent 50ms post-response application pacing. All cases verify exact response bytes. Latency percentiles and counts >=30/40ms are diagnostic, not release performance thresholds. This is a synthetic localhost fixture, not the DLL or Switch network stack, and TCP_QUICKACK is a transient hint rather than a guaranteed ACK schedule. No production transport settings change. Use physical-device measurements and packet capture to attribute any actual ~40ms delay.
 
+### Single-pass argument vector and publication fallback
+
+The parser no longer scans separators to estimate an argument count. It tokenizes the private mutable copy once with the original delimiters and grows the argument vector only for actual tokens, from 16 up to 4096 entries. Larger commands can require several geometric allocations; common commands retain zero explicit parser heap allocations. Original input, callback contract, nested parsing and overflow rejection remain. Host differential tests compare against the previous implementation; the benchmark includes callback cost and is not a Switch measurement.
+
+Verified release files are uploaded as an Actions artifact before attempting prerelease publication. A GitHub Release permission failure still fails the publish step; no permission bypass or release overwrite is attempted. The artifact remains available to authorized users for 30 days.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

@@ -156,6 +156,14 @@ jobs:
           mkdir -p reports
           clang -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -I sys-botbase/source tests/legacy-frame-test.c sys-botbase/source/args.c -o /tmp/legacy-frame-test
           /tmp/legacy-frame-test | tee reports/firmware-host-tests.txt
+      - name: Parser equivalence and host benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang -std=gnu11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -I sys-botbase/source tests/parser-scan-test.c sys-botbase/source/args.c -o /tmp/parser-test
+          /tmp/parser-test | tee reports/parser-scan-sanitized.txt
+          clang -std=gnu11 -O2 -Wall -Wextra -Werror -I sys-botbase/source tests/parser-scan-test.c sys-botbase/source/args.c -o /tmp/parser-bench
+          /tmp/parser-bench | tee reports/parser-scan-benchmark.txt
       - name: Firmware HEX byte equivalence and host benchmark
         shell: bash
         run: |
@@ -365,6 +373,14 @@ jobs:
           (cd bundle && zip -q -r ../release/usb-develop-firmware-dll.zip .)
           for archive in release/*.zip; do unzip -tq "$archive"; done
           (cd release && sha256sum *.nsp *.zip BUILDINFO.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Preserve verified release files before publication
+        uses: actions/upload-artifact@v4
+        with:
+          name: usb-develop-release-files-${{ github.sha }}-${{ github.run_attempt }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Publish versioned prerelease only after verification
         shell: bash
