@@ -19,6 +19,7 @@ unsigned hexOutputBlockBytes = PERF_HEX_BLOCK_DEFAULT;
 unsigned usbSvcReadBytes = PERF_USB_SVC_DEFAULT;
 bool usbAlignedBuffers = false;
 bool tcpCoalesceSmallReplies = false;
+bool tcpDirectSmallReplies = false;
 _Static_assert(PERF_USB_SVC_DEFAULT==MAX_LINE_LENGTH,"Preserve legacy read chunk size");
 // Main dispatcher owns HEX output under its existing locks. Bounded BSS,
 // no extra heap or large stack allocation for the experimental path.
@@ -371,7 +372,20 @@ static bool measuredSmallHexReply(const u8* data,size_t size)
 {
     bool metrics=perf_command_active;
     uint64_t start=perf_start(metrics),phase=0;
-    bool ok=legacy_hex_write_small_reply(stdout,data,size,metrics?observeHexStage:NULL,&phase);
+    bool ok;
+    if(tcpDirectSmallReplies && tcpDirectReplyAvailable()) {
+        char encoded[LEGACY_HEX_SMALL_REPLY_BYTES*2+1];
+        uint64_t encodeStart=perf_start(metrics);
+        legacy_hex_encode(data,size,encoded);
+        size_t ascii=size*2,accepted=0;
+        encoded[ascii]='\n';
+        perf_end(metrics,PERF_HEX_ENCODE,encodeStart,size,false);
+        uint64_t sendStart=perf_start(metrics);
+        ok=sendDirectTcpReply(encoded,ascii+1,&accepted);
+        perf_end(metrics,PERF_HEX_WRITE,sendStart,accepted<ascii?accepted:ascii,!ok);
+    } else {
+        ok=legacy_hex_write_small_reply(stdout,data,size,metrics?observeHexStage:NULL,&phase);
+    }
     perf_end(metrics,PERF_HEX,start,size,!ok);
     return ok;
 }
@@ -381,7 +395,7 @@ static void sendReadData(u8* data, u64 size)
     if (usb) {
         USBResponse result = { .size = size, .data = data };
         sendUsbResponse(result);
-    } else if(tcpCoalesceSmallReplies && size<=LEGACY_HEX_SMALL_REPLY_BYTES) {
+    } else if((tcpCoalesceSmallReplies||tcpDirectSmallReplies) && size<=LEGACY_HEX_SMALL_REPLY_BYTES) {
         (void)measuredSmallHexReply(data,(size_t)size);
     } else {
         if (measuredHexWrite(data, (size_t)size))
@@ -441,7 +455,7 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
     u8* out=buffer.data;
     if (!alreadyAttached) attach();
     u64 fetched = 0;
-    bool smallReply=!usb && tcpCoalesceSmallReplies && size<=LEGACY_HEX_SMALL_REPLY_BYTES;
+    bool smallReply=!usb && (tcpCoalesceSmallReplies||tcpDirectSmallReplies) && size<=LEGACY_HEX_SMALL_REPLY_BYTES;
     unsigned limit=usb?usbSvcReadBytes:MAX_LINE_LENGTH;
     if(limit!=32768 && limit!=65536 && limit!=131072) limit=MAX_LINE_LENGTH;
     while (fetched < size) {

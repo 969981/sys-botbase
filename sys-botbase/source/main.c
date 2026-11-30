@@ -63,6 +63,16 @@ char* currentClick = NULL;
 // Only the command thread accesses commandReplyFd. The queued reply fd is
 // protected by clickMutex and transferred to the worker with the sequence.
 static int commandReplyFd = -1;
+static bool tcpResponseFailed=false;
+bool tcpDirectReplyAvailable(void) { return commandReplyFd>=0 && !tcpResponseFailed; }
+bool sendDirectTcpReply(const char* bytes,size_t size,size_t* accepted)
+{
+    *accepted=0;
+    if(!tcpDirectReplyAvailable()) return false;
+    bool ok=legacy_socket_ordered_send(stdout,commandReplyFd,bytes,size,accepted);
+    if(!ok) tcpResponseFailed=true;
+    return ok;
+}
 static int currentClickReplyFd = -1;
 bool usb = false;
 
@@ -1434,16 +1444,17 @@ void wifiMainLoop()
                             break;
                         }
                         commandReplyFd = fd;
+                        tcpResponseFailed=false;
                         perf_command_active=perf_enabled;
                         uint64_t commandStart=perf_start(perf_command_active);
                         parseArgs(input->line, &argmain);
                         perf_end(perf_command_active,PERF_COMMAND,commandStart,0,false);
                         perf_command_active=false;
                         commandReplyFd = -1;
-                        if (echoCommands) printf("%s\n", input->line);
+                        if (echoCommands && !tcpResponseFailed) printf("%s\n", input->line);
                         input->used = 0;
                         uint64_t flushStart=perf_start(perf_enabled);
-                        bool outputFailed = fflush(stdout) != 0 || ferror(stdout);
+                        bool outputFailed = tcpResponseFailed || fflush(stdout) != 0 || ferror(stdout);
                         perf_end(perf_enabled,PERF_FLUSH,flushStart,0,outputFailed);
                         if (outputFailed) clearerr(stdout);
                         mutexUnlock(&outputMutex);
@@ -1753,6 +1764,7 @@ static void loadPerformanceProfile(void)
     usbSvcReadBytes = profile.usb_svc_read_bytes;
     usbAlignedBuffers = profile.usb_aligned_buffers;
     tcpCoalesceSmallReplies = profile.tcp_coalesce_small_replies;
+    tcpDirectSmallReplies = profile.tcp_direct_small_replies;
 }
 
 bool handle_connection()

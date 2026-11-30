@@ -138,6 +138,10 @@ Verified release files are uploaded as an Actions artifact before attempting pre
 
 `TcpCoalesceSmallReplies=true` (boot-only, default false in both profiles) emits the uppercase HEX and LF of read responses up to 1024 binary bytes through a single initial stdio write. Partial writes retain existing progress/error handling, and command-level flush, locks, echo and large streaming behavior remain. No direct socket send, no USB change, no promised packet boundary. Applies to contiguous, pointer and multi read results within the size limit. hexwrite byte metrics exclude LF as before, but timing now includes the combined LF write. Linux synthetic delay diagnostic observed ~41ms with deliberately split small replies and Nagle enabled; this is evidence for an experiment, not physical Switch timing.
 
+### Experimental direct small TCP replies
+
+`TcpDirectSmallReplies=true` (boot-only, default false in both profiles) implies coalescing for read responses <=1024 binary bytes. The dispatcher keeps the original stdout binding and output lock, flushes preceding logs, then sends the complete HEX+LF frame to the current command socket. A failed send is never replayed; echo is suppressed and the dispatcher drops the client. Normal logs, echo, non-read responses, asynchronous completion ownership, USB and large reads keep existing routes. The send is synchronous and can block like the existing stdio path; no claim of fewer kernel calls, packet boundaries or improved hardware performance. The existing hexwrite counter includes the preceding flush and socket send time in this mode (ASCII bytes still exclude LF). The final command flush remains separately measured. Host socketpair tests verify ordering and client isolation; physical Switch testing is required.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

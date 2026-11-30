@@ -22,6 +22,9 @@ extern unsigned hexOutputBlockBytes;
 extern unsigned usbSvcReadBytes;
 extern bool usbAlignedBuffers;
 extern bool tcpCoalesceSmallReplies;
+extern bool tcpDirectSmallReplies;
+bool tcpDirectReplyAvailable(void);
+bool sendDirectTcpReply(const char* bytes,size_t size,size_t* accepted);
 extern u8* hdlmem;
 extern size_t hdlmem_size;
 

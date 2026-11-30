@@ -420,6 +420,44 @@ static void test_small_tcp_profile(void)
         assert(!performance_parse(bad[i],strlen(bad[i]),&p)&&!p.tcp_coalesce_small_replies&&p.sleep_ms==50);
     puts("TCP small-reply config: defaults, explicit on/off and invalid/duplicate rejection passed (host only).");
 }
+static void test_direct_tcp_reply(void)
+{
+    int a[2],b[2];
+    assert(socketpair(AF_UNIX,SOCK_STREAM,0,a)==0);
+    assert(socketpair(AF_UNIX,SOCK_STREAM,0,b)==0);
+    int alias=dup(a[0]);assert(alias>=0);
+    FILE* output=fdopen(alias,"w");assert(output);
+    char buffering[128];
+    assert(setvbuf(output,buffering,_IOFBF,sizeof buffering)==0);
+    assert(fputs("log:",output)>=0);
+    size_t accepted=0;
+    assert(legacy_socket_ordered_send(output,a[0],"ABCD\n",5,&accepted)&&accepted==5);
+    assert(fputs("echo\n",output)>=0&&fflush(output)==0);
+    char bytes[14];
+    assert(recv(a[1],bytes,sizeof bytes,MSG_WAITALL)==sizeof bytes);
+    assert(!memcmp(bytes,"log:ABCD\necho\n",sizeof bytes));
+    int late=legacy_reply_capture(a[0]);assert(late>=0);
+    assert(legacy_output_bind(output,alias,b[0])==0);
+    assert(legacy_socket_ordered_send(output,b[0],"EF\n",3,&accepted)&&accepted==3);
+    assert(legacy_reply_done(late)==0);
+    assert(recv(b[1],bytes,3,MSG_WAITALL)==3&&!memcmp(bytes,"EF\n",3));
+    assert(recv(a[1],bytes,5,MSG_WAITALL)==5&&!memcmp(bytes,"done\n",5));
+    close(a[1]);
+    assert(!legacy_socket_send_all(a[0],"bad",3,&accepted)&&accepted==0);
+    assert(!legacy_socket_send_all(-1,"bad",3,&accepted)&&accepted==0);
+    close(a[0]);close(b[0]);close(b[1]);assert(fclose(output)==0);
+
+    PerformanceProfile p=performance_fast();
+    assert(!p.tcp_direct_small_replies&&!performance_legacy().tcp_direct_small_replies);
+    const char* on="Mode=Fast\nTcpDirectSmallReplies=true";
+    assert(performance_parse(on,strlen(on),&p)&&p.tcp_direct_small_replies);
+    const char* off="Mode=Legacy\nTcpDirectSmallReplies=false";
+    assert(performance_parse(off,strlen(off),&p)&&!p.tcp_direct_small_replies);
+    const char* bad[]={"Mode=Fast\nTcpDirectSmallReplies=maybe","Mode=Fast\nTcpDirectSmallReplies=true\nTcpDirectSmallReplies=false"};
+    for(size_t i=0;i<sizeof bad/sizeof bad[0];i++)
+        assert(!performance_parse(bad[i],strlen(bad[i]),&p)&&!p.tcp_direct_small_replies&&p.sleep_ms==50);
+    puts("Direct TCP reply: buffered log/reply/echo order, two clients, async owner, closed peer and config passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -431,6 +469,7 @@ int main(void)
     test_usb_response();
     test_usb_read_policy();
     test_small_tcp_profile();
+    test_direct_tcp_reply();
     test_relative_read_ranges();
     test_pointer_read();
     test_metadata_query();
