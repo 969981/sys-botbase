@@ -1,0 +1,3 @@
+# Phase 4C — NLog 6 migration correction — 2026-11-30
+
+First dependency CI 46346560009 on 45c8562: firmware passed; DLL/API/loopback compile failed only on four NLog errors (removed ConcurrentWrites and ArchiveNumberingMode). No prerelease generated. Replace legacy date numbering/date format with ArchiveSuffixFormat="{1:yyyy-MM-dd}", matching pinned upstream configuration; remove ConcurrentWrites, removed in NLog 6. Preserve active log paths, UTF-16/BOM, layout, retention settings and public log API. Cross-process concurrent writes to the same log file and actual rollover semantics are not certified; verify in consumer testing. No changes to dependency versions or read protocol.
