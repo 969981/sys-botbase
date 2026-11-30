@@ -90,6 +90,10 @@ Read response buffers up to 1024 bytes use a local 16-byte-aligned buffer; large
 
 Optional `CoalesceReads=true` in performance.cfg (reboot required) merges consecutive nonempty, exactly adjacent entries in original order up to 32 KiB in MultiRead payload reads. Default false for both Legacy and Fast. It applies to absolute, relative and pointer batch payloads; pointer dereferences remain independent. It never sorts, fills gaps, merges overlaps, or skips zero-sized barriers. The wire format and output byte order remain the same for stable readable memory. Live-memory observation boundaries and failures crossing mappings can differ; no automatic retries or extra reads are introduced. Enable only after device validation, and compare the read counter with Metrics=true.
 
+### Small command buffers
+
+The parser keeps a private command copy using a local 1024-byte buffer (including NUL) and a local vector of 16 argument pointers. Larger inputs/vectors use independent heap fallback. The original 4096 argument limit, delimiters, callback lifetime, empty command handling and unchanged echo input remain. USB receive also uses a local 1024-byte buffer for declared payload plus NUL; larger frames use heap fallback. No retained USB receive buffer, no wire framing changes, no claims about allocations internal to libnx. This eliminates explicit receive/parser/response allocations for typical small read commands in the application path, not every allocation in the firmware or OS.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

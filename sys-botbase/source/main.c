@@ -15,6 +15,7 @@
 #include "legacy_socket.h"
 #include "performance_profile.h"
 #include "performance_metrics.h"
+#include "read_buffer.h"
 #include <inttypes.h>
 #include "util.h"
 #include "freeze.h"
@@ -1488,12 +1489,13 @@ void usbMainLoop()
             continue;
         }
 
-        char* line = malloc((size_t)declared + 1);
-        if (!line) {
+        ReadBuffer commandBuffer;
+        if (!read_buffer_acquire(&commandBuffer,(size_t)declared+1)) {
             usbCommsExit();
             if (R_FAILED(usbCommsInitialize())) return;
             continue;
         }
+        char* line=(char*)commandBuffer.data;
         memset(line, 0, (size_t)declared + 1);
         // Header read can block while idle; only payload read is timed here.
         uint64_t rxStart=perf_start(perf_enabled);
@@ -1502,7 +1504,7 @@ void usbMainLoop()
         // Legacy SysBot.Base sends declared = command bytes + 2 but may omit CRLF.
         // Also accept senders that transmit the full declared frame.
         if (!legacy_usb_payload_valid(declared, len)) {
-            free(line);
+            read_buffer_release(&commandBuffer);
             usbCommsExit();
             if (R_FAILED(usbCommsInitialize())) return;
             continue;
@@ -1524,7 +1526,7 @@ void usbMainLoop()
             USBResponse reply = { .size = (u64)declared + 1, .data = line };
             sendUsbResponse(reply);
         }
-        free(line);
+        read_buffer_release(&commandBuffer);
         if (getFreezeCount(false) == 0) freeze_thr_state = Idle;
         mutexUnlock(&freezeMutex);
         if (mainLoopSleepTime != 0) {

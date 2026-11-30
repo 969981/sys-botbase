@@ -277,6 +277,49 @@ static void test_read_buffer_and_groups(void)
     assert(!performance_parse(bad,strlen(bad),&p)&&!p.coalesce_reads&&p.sleep_ms==50);
     puts("Read buffers: 7 sizes and distinct ownership; MultiRead: 8 -> 5 groups, exact fixture bytes, caps and default-off passed (host only).");
 }
+static int parser_check_count(int argc,char** argv)
+{
+    for(int i=0;i<argc;i++) assert(!strcmp(argv[i],"x"));
+    return argc;
+}
+static int parser_nested_callback(int argc,char** argv)
+{
+    assert(argc==3 && !strcmp(argv[0],"peek") && !strcmp(argv[1],"0x10"));
+    char inner[]="x x x";
+    assert(parseArgs(inner,parser_check_count)==3);
+    assert(!strcmp(inner,"x x x"));
+    assert(!strcmp(argv[0],"peek") && !strcmp(argv[2],"4"));
+    argv[0][0]='P';
+    return 99;
+}
+static int parser_long_callback(int argc,char** argv)
+{
+    assert(argc==1 && strlen(argv[0])==1500);
+    for(size_t i=0;i<1500;i++) assert(argv[0][i]=='a');
+    return 123;
+}
+static void test_parser_inline(void)
+{
+    char command[]="peek 0x10 4\r\n";
+    assert(parseArgs(command,parser_nested_callback)==99);
+    assert(!strcmp(command,"peek 0x10 4\r\n"));
+    assert(parseArgs(NULL,callback)==-1);
+    assert(parseArgs(command,NULL)==-1);
+    const int counts[]={1,15,16,17,4096};
+    for(size_t j=0;j<sizeof(counts)/sizeof(counts[0]);j++) {
+        int n=counts[j];
+        char* line=malloc((size_t)n*2+1); assert(line);
+        for(int i=0;i<n;i++){line[i*2]='x';line[i*2+1]=' ';}
+        line[n*2]=0;
+        assert(parseArgs(line,parser_check_count)==n);
+        for(int i=0;i<n;i++) assert(line[i*2]=='x' && line[i*2+1]==' ');
+        free(line);
+    }
+    char longLine[1501]; memset(longLine,'a',1500);longLine[1500]=0;
+    assert(parseArgs(longLine,parser_long_callback)==123);
+    for(size_t i=0;i<1500;i++) assert(longLine[i]=='a');
+    puts("Command parser: inline/heap thresholds, 4096 arguments, nested callback, original echo bytes and long token passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -288,6 +331,7 @@ int main(void)
     test_pointer_read();
     test_metadata_query();
     test_read_buffer_and_groups();
+    test_parser_inline();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);
