@@ -113,10 +113,20 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
         catch (Exception ex) { LogError("Transport fault observer failed: " + ex.GetType().Name); }
     }
 
+    // Keep separate deadlines for send and reply. A non-cancelable caller
+    // does not require a linked-token registration. Never reuse a CTS across requests.
+    private CancellationTokenSource CreatePhaseDeadline(CancellationToken token)
+    {
+        if (!token.CanBeCanceled)
+            return new CancellationTokenSource(_responseTimeout);
+        var source = CancellationTokenSource.CreateLinkedTokenSource(token);
+        source.CancelAfter(_responseTimeout);
+        return source;
+    }
+
     private async Task SendCommandCoreAsync(byte[] command, CancellationToken token)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(_responseTimeout);
+        using var deadline = CreatePhaseDeadline(token);
         int sent = 0;
         try
         {
@@ -435,8 +445,7 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
             RequireSynchronizedTransport();
             await SendCommandCoreAsync(command, token).ConfigureAwait(false);
             // Read the complete newline-delimited reply, not only the legacy hint size.
-            using var responseTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            responseTimeout.CancelAfter(_responseTimeout);
+            using var responseTimeout = CreatePhaseDeadline(token);
             byte[] reply;
             try
             {
@@ -592,8 +601,7 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
 
     private async Task<byte[]> FlexRead(CancellationToken token)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(_responseTimeout);
+        using var deadline = CreatePhaseDeadline(token);
         using var response = new MemoryStream();
         byte[] chunk = new byte[8192];
         try
@@ -618,17 +626,25 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
         }
     }
 
-    private async Task<byte[]> Read(ICommandBuilder b, ulong offset, int length, CancellationToken token)
+    private Task<byte[]> Read(ICommandBuilder b, ulong offset, int length, CancellationToken token)
     {
         int chunkSize = ReadTransferSizeOverride ?? MaximumTransferSize;
         int? delayOverride = ReadInterChunkDelayMilliseconds;
+        // Preserve task-based error reporting for existing async callers.
         if (length < 0)
-            throw new ArgumentOutOfRangeException(nameof(length));
+            return Task.FromException<byte[]>(new ArgumentOutOfRangeException(nameof(length)));
         if (chunkSize <= 0)
-            throw new InvalidOperationException("Invalid sys-botbase Wi-Fi read chunk size.");
+            return Task.FromException<byte[]>(new InvalidOperationException("Invalid sys-botbase Wi-Fi read chunk size."));
         if (length <= chunkSize)
-            return await ReadBytesFromCmdAsync(b.Peek(offset, length), length, token).ConfigureAwait(false);
+        {
+            try { return ReadBytesFromCmdAsync(b.Peek(offset, length), length, token); }
+            catch (Exception ex) { return Task.FromException<byte[]>(ex); }
+        }
+        return ReadSegmentedAsync(b, offset, length, chunkSize, delayOverride, token);
+    }
 
+    private async Task<byte[]> ReadSegmentedAsync(ICommandBuilder b, ulong offset, int length, int chunkSize, int? delayOverride, CancellationToken token)
+    {
         int delay = delayOverride ?? ((MaximumTransferSize / DelayFactor) + BaseDelay);
         byte[] result = new byte[length];
         int i = 0;
@@ -676,8 +692,7 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
             RequireSynchronizedTransport();
             await SendCommandCoreAsync(cmd, token).ConfigureAwait(false);
 
-            using var responseTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            responseTimeout.CancelAfter(_responseTimeout);
+            using var responseTimeout = CreatePhaseDeadline(token);
             try
             {
                 while (received < size)

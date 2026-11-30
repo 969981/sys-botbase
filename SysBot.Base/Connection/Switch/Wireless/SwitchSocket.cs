@@ -74,7 +74,27 @@ public abstract class SwitchSocket : IConsoleConnection
 
     public abstract void Disconnect();
 
-    public void InitializeSocket() => Connection = new Socket(Type, Protocol);
+    private bool _tcpNoDelay;
+
+    /// <summary>Opt-in TCP_NODELAY. Configure while idle; persists across socket recreation.
+    /// False retains the original socket default. Does not change protocol pacing or peer ACK policy.</summary>
+    public bool TcpNoDelay
+    {
+        get => _tcpNoDelay;
+        set
+        {
+            Connection.NoDelay = value;
+            _tcpNoDelay = value;
+        }
+    }
+
+    public void InitializeSocket()
+    {
+        var socket = new Socket(Type, Protocol);
+        if (Protocol == ProtocolType.Tcp && Type == SocketType.Stream)
+            socket.NoDelay = _tcpNoDelay;
+        Connection = socket;
+    }
 
     public void Log(string message) => LogInfo(message);
 

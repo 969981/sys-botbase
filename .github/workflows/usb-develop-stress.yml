@@ -35,6 +35,12 @@ jobs:
           set -euo pipefail
           mkdir -p reports
           dotnet run --project tests/TcpStress/TcpStress.csproj -c Release --no-build -- ${{ matrix.commands }} reports/stress.json | tee reports/stress.log
+      - name: Paired TCP_NODELAY comparison on the same runner (100k)
+        if: matrix.commands == 100000
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tests/TcpStress/TcpStress.csproj -c Release --no-build -- 100000 reports/stress-nodelay.json nodelay | tee reports/stress-nodelay.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

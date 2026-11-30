@@ -302,8 +302,23 @@ try
     try { await client.ReadBytesAbsoluteAsync(0xBAD3,8,token); throw new Exception("Invalid HEX frame was accepted"); }
     catch(InvalidDataException) { Check(!client.IsTransportDesynchronized,"Complete invalid HEX frame lost alignment"); }
     Check((await client.ReadBytesAbsoluteAsync(0x9000,8,token)).SequenceEqual(Expected(0x9000,8)),"Recovery after malformed HEX failed");
+    Check(!client.TcpNoDelay,"Default TCP_NODELAY changed");
+    client.TcpNoDelay=true;
+    Check(client.TcpNoDelay,"Opt-in TCP_NODELAY setting failed");
+    before=Count();
+    using(var cancelled=new CancellationTokenSource())
+    {
+        cancelled.Cancel();
+        try { await client.ReadBytesAbsoluteAsync(0x9000,8,cancelled.Token); throw new Exception("Pre-cancelled read accepted"); }
+        catch(OperationCanceledException) {}
+    }
+    Check(Count()==before && !client.IsTransportDesynchronized,"Pre-cancelled call sent data or poisoned stream");
+    Check((await client.ReadBytesAbsoluteAsync(0x9000,8,CancellationToken.None)).SequenceEqual(Expected(0x9000,8)),"Non-cancelable deadline path failed");
+    var parallel=await Task.WhenAll(Enumerable.Range(0,16).Select(k=>client.ReadBytesAbsoluteAsync(0x9100UL+(ulong)k,8,token)));
+    for(int k=0;k<parallel.Length;k++) Check(parallel[k].SequenceEqual(Expected(0x9100UL+(ulong)k,8)),"Concurrent caller result mismatch");
+    Console.WriteLine("TCP NODELAY opt-in, pre-cancel, non-cancelable caller and 16 concurrent callers passed.");
     client.ResponseTimeout=TimeSpan.FromMilliseconds(250);
-    try { await client.ReadBytesAbsoluteAsync(0xBAD2,8,token); throw new Exception("Incomplete frame accepted"); }
+    try { await client.ReadBytesAbsoluteAsync(0xBAD2,8,CancellationToken.None); throw new Exception("Incomplete frame accepted"); }
     catch(TimeoutException) { Check(client.IsTransportDesynchronized,"Incomplete frame did not poison transport"); }
     Check(args.Length==1,"Report output path required");
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(args[0]))!);
@@ -316,6 +331,7 @@ try
 finally
 {
     client.Disconnect();
+    Check(client.TcpNoDelay,"TCP_NODELAY configuration lost after socket recreation");
     stop.Cancel();
     try { await server; } catch(OperationCanceledException) { }
 }

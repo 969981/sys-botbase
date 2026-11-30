@@ -5,8 +5,10 @@ using System.Text;
 using System.Text.Json;
 using SysBot.Base;
 
-if (args.Length != 2 || !int.TryParse(args[0], out int count) || count < 1 || count > 1_000_000)
-    throw new ArgumentException("Usage: TcpStress <1..1000000> <report.json>");
+if ((args.Length != 2 && args.Length != 3) || !int.TryParse(args[0], out int count) || count < 1 || count > 1_000_000 ||
+    (args.Length == 3 && args[2] != "nodelay"))
+    throw new ArgumentException("Usage: TcpStress <1..1000000> <report.json> [nodelay]");
+bool noDelay = args.Length == 3;
 
 const int warmup = 4096;
 int[] lengths = [8, 344, 448];
@@ -46,6 +48,7 @@ var server = Task.Run(async () =>
 var config = new SwitchConnectionConfig { IP="127.0.0.1", Port=((IPEndPoint)listener.LocalEndpoint).Port, Protocol=SwitchProtocol.WiFi };
 var client = SwitchSocketAsync.CreateInstance(config);
 client.ResponseTimeout = TimeSpan.FromSeconds(10);
+client.TcpNoDelay = noDelay;
 var samples = new long[count];
 var checkpoints = new List<object>();
 long measuredBytes = 0, wireBytes = 0;
@@ -110,7 +113,7 @@ double Percentile(double p) => measured==0 ? 0 : samples[Math.Max(0,(int)Math.Ce
 var report=new
 {
     scope="Actual async DLL, localhost fixture, one request at a time, no physical console or USB. Process GC includes mock server and harness.",
-    requested=count,completed=measured,warmup,serverCommands=serverCount,
+    tcpNoDelay=noDelay,requested=count,completed=measured,warmup,serverCommands=serverCount,
     errors=failure is null?0:1,error=failure?.ToString(),
     elapsedSeconds=elapsed,commandsPerSecond=elapsed>0?measured/elapsed:0,
     payloadBytes=measuredBytes,responseWireBytes=wireBytes,serverResponseBytesIncludingWarmup=responseBytes,
