@@ -1,0 +1,43 @@
+name: USB Develop - TCP stress
+on:
+  push:
+    branches: [usb-develop]
+    paths:
+      - 'SysBot.Base/**'
+      - 'tests/TcpStress/**'
+      - '.github/workflows/usb-develop-stress.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tcp-stress:
+    name: Localhost TCP stress (${{ matrix.commands }} reads)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        commands: [100000, 1000000]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build stress harness
+        run: dotnet build tests/TcpStress/TcpStress.csproj -c Release
+      - name: Run actual DLL with localhost legacy TCP fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          dotnet run --project tests/TcpStress/TcpStress.csproj -c Release --no-build -- ${{ matrix.commands }} reports/stress.json | tee reports/stress.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tcp-stress-${{ matrix.commands }}
+          path: reports/
+          if-no-files-found: warn
