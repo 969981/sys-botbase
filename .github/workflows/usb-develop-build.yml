@@ -177,6 +177,17 @@ jobs:
         run: |
           set -euo pipefail
           dotnet run --project tests/LegacyProtocol/LegacyProtocol.csproj -c Release --no-build -- reports/tcp-scalar-loopback.json | tee reports/tcp-scalar.log
+      - name: Build and self-test device benchmark tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish tests/DevicePerformance/DevicePerformance.csproj -c Release --no-self-contained -o dist/device-probe
+          dotnet dist/device-probe/DevicePerformance.dll --self-test reports/device-probe | tee reports/device-probe.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usb-develop-device-probe
+          path: dist/device-probe/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -275,6 +286,10 @@ jobs:
         with:
           name: usb-develop-acnh-dll
           path: bundle/acnh-dll
+      - uses: actions/download-artifact@v4
+        with:
+          name: usb-develop-device-probe
+          path: bundle/device-probe
       - name: Generate provenance and checksums
         shell: bash
         run: |
@@ -284,7 +299,7 @@ jobs:
           python .github/scripts/verify-dll-artifact.py verify bundle/acnh-dll --acnh
           if cmp -s bundle/dll/SysBot.Base.dll bundle/acnh-dll/SysBot.Base.dll; then echo 'DLL variants must differ'; exit 1; fi
           printf 'repository=%s\ncommit=%s\nref=%s\nrun_id=%s\nrun_attempt=%s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > bundle/BUILDINFO.txt
-          (cd bundle && find firmware dll acnh-dll -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum BUILDINFO.txt >> SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd bundle && find firmware dll acnh-dll device-probe -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum BUILDINFO.txt >> SHA256SUMS && sha256sum -c SHA256SUMS)
           {
             echo '### Firmware + DLL build'
             echo "- Commit: $GITHUB_SHA"
@@ -331,6 +346,7 @@ jobs:
           cp bundle/BUILDINFO.txt release/BUILDINFO.txt
           (cd bundle/dll && zip -q -r ../../release/usb-develop-dll.zip .)
           (cd bundle/acnh-dll && zip -q -r ../../release/usb-develop-acnh-dll.zip .)
+          (cd bundle/device-probe && zip -q -r ../../release/usb-develop-device-probe.zip .)
           (cd bundle && zip -q -r ../release/usb-develop-firmware-dll.zip .)
           for archive in release/*.zip; do unzip -tq "$archive"; done
           (cd release && sha256sum *.nsp *.zip BUILDINFO.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
@@ -353,7 +369,8 @@ jobs:
           - Large reads and DLL Fast settings are independent opt-ins; no firmware capability negotiation or physical-device certification.
           - Standard DLL: SysBot.Base (.NET 10) and resolved runtime dependencies.
           - ACNH Legacy DLL: separate ZIP with screenshot APIs and legacy delegate logging. Choose one DLL variant; do not mix their files.
-          - Combined ZIP includes firmware, DLL, build provenance and checksums.
+          - Device probe: framework-dependent .NET 10 read-only latency tool; self-test passed, hardware results not provided.
+          - Combined ZIP includes firmware, DLL, probe, build provenance and checksums.
 
           Install exactly one firmware ZIP at the SD card root and reboot.
           USB-Botbase and sys-botbase share a sysmodule title ID; do not install both.
