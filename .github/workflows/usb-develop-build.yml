@@ -200,6 +200,11 @@ jobs:
         run: |
           set -euo pipefail
           dotnet run --project tests/LegacyProtocol/LegacyProtocol.csproj -c Release --no-build -- reports/tcp-scalar-loopback.json | tee reports/tcp-scalar.log
+      - name: USB native async API audit and simulated frame lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tests/UsbAsyncPrototype/UsbAsyncPrototype.csproj -c Release | tee reports/usb-async-prototype.log
       - name: Build and self-test device benchmark tool
         shell: bash
         run: |
