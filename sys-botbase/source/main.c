@@ -12,6 +12,7 @@
 #include "commands.h"
 #include "args.h"
 #include "legacy_frame.h"
+#include "legacy_socket.h"
 #include "util.h"
 #include "freeze.h"
 #include <poll.h>
@@ -1303,7 +1304,7 @@ static void dropClient(ClientInput** head, int fd)
         }
         head = &(*head)->next;
     }
-    close(fd);
+    legacy_socket_drop(fd);
 }
 
 int main()
@@ -1372,7 +1373,12 @@ void wifiMainLoop()
 
     while (true) {
         int ready = poll(pfds, fd_count, -1);
-        if (ready <= 0) continue;
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            // Avoid a permanent tight spin on unrecoverable poll errors.
+            break;
+        }
+        if (ready == 0) continue;
         mutexLock(&freezeMutex);
         for (int i = 0; i < fd_count; ) {
             short events = pfds[i].revents;
@@ -1411,12 +1417,15 @@ void wifiMainLoop()
                 else for (int j = 0; j < len; j++) {
                     LegacyLineResult frame = legacy_line_feed(input->line, sizeof(input->line), &input->used, chunk[j]);
                     if (frame == LEGACY_LINE) {
-                        fflush(stdout);
-                        if (dup2(fd, STDOUT_FILENO) < 0) { closed = true; break; }
+                        if (legacy_output_bind(stdout, STDOUT_FILENO, fd) < 0) { closed = true; break; }
                         parseArgs(input->line, &argmain);
                         if (echoCommands) printf("%s\n", input->line);
                         input->used = 0;
-                        fflush(stdout);
+                        if (fflush(stdout) != 0 || ferror(stdout)) {
+                            clearerr(stdout);
+                            closed = true;
+                            break;
+                        }
                     } else if (frame == LEGACY_INVALID) {
                         // Invalid frame: disconnect rather than parse a truncated command.
                         closed = true;
@@ -1433,6 +1442,9 @@ void wifiMainLoop()
         mutexUnlock(&freezeMutex);
         svcSleepThread(mainLoopSleepTime * 1e+6L);
     }
+    while (clients) dropClient(&clients, clients->fd);
+    close(listenfd);
+    free(pfds);
 }
 
 void usbMainLoop()

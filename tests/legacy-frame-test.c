@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "legacy_frame.h"
+#include "legacy_socket.h"
+#include <signal.h>
 #include "args.h"
 
 static int callback(int argc, char** argv)
@@ -31,8 +33,36 @@ static void feed(char* b, size_t cap, size_t* used, const char* data, int* lines
         }
     }
 }
+static void test_socket_lifecycle(void)
+{
+    int a[2], b[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, a)==0);
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, b)==0);
+    int alias = dup(a[0]);
+    assert(alias>=0);
+    FILE* output=fdopen(alias,"w");
+    assert(output);
+    assert(setvbuf(output,NULL,_IONBF,0)==0);
+    assert(fputs("first",output)>=0);
+    char data[5];
+    assert(recv(a[1],data,sizeof data,MSG_WAITALL)==5 && memcmp(data,"first",5)==0);
+    legacy_socket_drop(a[0]);
+    // Peer EOF even while the aliased descriptor remains open.
+    assert(recv(a[1],data,sizeof data,0)==0);
+    assert(fputs("failed",output)==EOF && ferror(output));
+    assert(legacy_output_bind(output,alias,b[0])==0 && !ferror(output));
+    assert(fputs("fresh",output)>=0 && fflush(output)==0);
+    assert(recv(b[1],data,sizeof data,MSG_WAITALL)==5 && memcmp(data,"fresh",5)==0);
+    legacy_socket_drop(b[0]);
+    assert(recv(b[1],data,sizeof data,0)==0);
+    assert(fclose(output)==0);
+    close(a[1]); close(b[1]);
+    puts("Legacy socket alias shutdown, sticky error recovery and next-client output passed (host only).");
+}
 int main(void)
 {
+    signal(SIGPIPE,SIG_IGN);
+    test_socket_lifecycle();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);

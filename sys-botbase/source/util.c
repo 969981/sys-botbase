@@ -54,23 +54,24 @@ static const HidsysNotificationLedPattern flashpattern = {
 
 int setupServerSocket()
 {
-    int lissock;
     int yes = 1;
-    struct sockaddr_in server;
-    lissock = socket(AF_INET, SOCK_STREAM, 0);
-
-    setsockopt(lissock, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(int));
-
+    struct sockaddr_in server = {0};
     server.sin_family = AF_INET;
     server.sin_addr.s_addr = INADDR_ANY;
     server.sin_port = htons(6000);
 
-    while (bind(lissock, (struct sockaddr*)&server, sizeof(server)) < 0)
-    {
-        svcSleepThread(1e+9L);
+    for (;;) {
+        int lissock = socket(AF_INET, SOCK_STREAM, 0);
+        if (lissock >= 0) {
+            (void)setsockopt(lissock, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+            if (bind(lissock, (struct sockaddr*)&server, sizeof(server)) == 0 &&
+                listen(lissock, 3) == 0)
+                return lissock;
+            close(lissock);
+        }
+        // Retry with a fresh socket instead of binding an invalid/stale fd forever.
+        svcSleepThread(1000000000L);
     }
-    listen(lissock, 3);
-    return lissock;
 }
 
 u64 parseStringToInt(char* arg) {
