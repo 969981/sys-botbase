@@ -158,6 +158,10 @@ Linux CI compiles against the system libusb headers and runs a no-device native 
 
 Linux CI builds a test-only C shim against the installed libusb headers and checks its layout against C# sequential struct metadata (pointer size, total size, 12 offsets). It performs 1024 native allocation/field round trips and non-flight cancellations, plus 32 no-device event context cycles with a bounded pump, interrupt, thread join, and only then context release. No production P/Invoke, no actual USB transfer submission, and no Windows ABI claim. A real adapter still needs pending-transfer drain and device/interface lifecycle coordination before context shutdown.
 
+### Pending USB transfer drain model
+
+The test-only PendingTransferRegistry atomically closes admission, snapshots active transfer lifetimes, requests cancellation without holding the registry lock, and publishes drain only after all cleanup-owned completions and cancellation dispatch finish. A timed-out or cancelled drain wait does not release native resources or reopen admission. Duplicate close shares the same drain task; a new connection needs a new registry. Rejected registration remains caller-owned. Fixtures cover cancel outcomes, inline completion, pre-submit cancellation, 256 register/close races and 128 parallel completions. Real interface/device/context shutdown and a native adapter are not implemented here; production transport is unchanged.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.
