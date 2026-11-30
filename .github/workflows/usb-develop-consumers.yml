@@ -1,0 +1,59 @@
+name: USB Develop - Public consumer compatibility
+
+on:
+  push:
+    branches: [usb-develop]
+  pull_request:
+    branches: [usb-develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  consumer:
+    name: ACNHOrders (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: upstream
+            repository: berichan/SysBot.ACNHOrders
+            ref: 36e07a43d3d450de29b0f1dca76b5cbd282c6bb0
+          - variant: fork
+            repository: 969981/SysBot.ACNHOrders
+            ref: 11b61e8868752ba8fbd990837f90dd72104d1045
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+          path: consumer
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build candidate DLL
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet build SysBot.Base/SysBot.Base.csproj -c Release -p:CopyLocalLockFileAssemblies=true -o "$RUNNER_TEMP/candidate"
+      - name: Baseline and replacement comparison
+        shell: bash
+        env:
+          CONSUMER_REF: ${{ matrix.ref }}
+          CONSUMER_REPOSITORY: ${{ matrix.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p consumer-reports
+          python3 .github/scripts/consumer-build-compare.py consumer "$RUNNER_TEMP/candidate/SysBot.Base.dll" consumer-reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-consumer-${{ matrix.variant }}-report
+          path: consumer-reports/
+          if-no-files-found: warn
