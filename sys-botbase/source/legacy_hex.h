@@ -7,6 +7,7 @@
 #include "legacy_hex_neon.h"
 
 #define LEGACY_HEX_BLOCK_BYTES 2048
+#define LEGACY_HEX_SMALL_REPLY_BYTES 1024
 
 // Uppercase legacy HEX, no terminator. Caller owns response framing.
 static inline void legacy_hex_encode_scalar(const uint8_t* input, size_t count, char* output)
@@ -56,6 +57,31 @@ static inline bool legacy_hex_write_buffered(FILE* stream,const uint8_t* input,s
         count-=n;
     }
     return true;
+}
+
+// Experimental: one complete small ASCII reply, including the LF, passed
+// to stdio together. A partial fwrite may still need another call, and
+// stdio/TCP may split it; this is not a packet-boundary guarantee.
+// Keep hexwrite byte counts excluding LF, as in the existing metrics.
+static inline bool legacy_hex_write_small_reply(FILE* stream,const uint8_t* input,size_t count,LegacyHexObserver observer,void* context)
+{
+    if(count>LEGACY_HEX_SMALL_REPLY_BYTES || (count&&!input)) return false;
+    char encoded[LEGACY_HEX_SMALL_REPLY_BYTES*2+1];
+    if(observer) observer(context,true,true,count,true);
+    legacy_hex_encode(input,count,encoded);
+    if(observer) observer(context,true,false,count,true);
+    size_t ascii=count*2;
+    encoded[ascii]='\n';
+    if(observer) observer(context,false,true,ascii,true);
+    size_t written=0;
+    bool ok=true;
+    while(written<ascii+1) {
+        size_t n=fwrite(encoded+written,1,ascii+1-written,stream);
+        written+=n;
+        if(!n||ferror(stream)) { ok=false; break; }
+    }
+    if(observer) observer(context,false,false,written<ascii?written:ascii,ok);
+    return ok;
 }
 
 // Bounded stack use; original production block size remains 2048 bytes.

@@ -199,6 +199,37 @@ static void compare_output_blocks(void)
     free(data);free(expected);free(actual);
     puts("HEX output blocks: 5 sizes, exact bytes, observer stage order and byte counts passed.");
 }
+static void compare_small_replies(void)
+{
+    const size_t lengths[]={0,1,8,15,16,17,344,448,512,1023,1024};
+    uint8_t data[LEGACY_HEX_SMALL_REPLY_BYTES];
+    char expected[LEGACY_HEX_SMALL_REPLY_BYTES*2+1],actual[sizeof expected];
+    for(size_t i=0;i<sizeof data;i++) data[i]=(uint8_t)i;
+    for(size_t i=0;i<sizeof lengths/sizeof lengths[0];i++) {
+        size_t n=lengths[i];
+        legacy_hex_encode_scalar(data,n,expected);
+        expected[n*2]='\n';
+        FILE* sink=tmpfile();assert(sink);
+        HexObservation o={0};
+        assert(legacy_hex_write_small_reply(sink,data,n,observe,&o));
+        assert(o.blocks==1&&o.state==0&&o.encoded==n&&o.written==n*2);
+        assert(fflush(sink)==0);rewind(sink);
+        assert(fread(actual,1,n*2+1,sink)==n*2+1&&fgetc(sink)==EOF);
+        assert(!memcmp(expected,actual,n*2+1));
+        fclose(sink);
+    }
+    FILE* sink=tmpfile();assert(sink);
+    assert(!legacy_hex_write_small_reply(sink,data,sizeof data+1,NULL,NULL));
+    assert(!legacy_hex_write_small_reply(sink,NULL,1,NULL,NULL));
+    assert(ftell(sink)==0);fclose(sink);
+    // Linux host and QEMU both expose /dev/full. Disable stdio buffering
+    // so a failed write is observable immediately, not at later fflush.
+    sink=fopen("/dev/full","wb");assert(sink);
+    assert(setvbuf(sink,NULL,_IONBF,0)==0);
+    assert(!legacy_hex_write_small_reply(sink,data,448,NULL,NULL));
+    assert(ferror(sink));fclose(sink);
+    puts("Small HEX replies: 11 sizes, exact LF framing, metric byte counts, bounds and output failure passed.");
+}
 int main(void)
 {
 #ifdef EXPECT_NEON
@@ -207,6 +238,7 @@ int main(void)
     compare_decode();
     compare_vector_boundaries();
     compare_output_blocks();
+    compare_small_replies();
     benchmark_decode();
     const size_t sizes[]={0,1,8,256,344,448,2047,2048,2049,22016,32768,131072,1048576};
     for (size_t i=0;i<sizeof sizes/sizeof sizes[0];i++) compare(sizes[i]);

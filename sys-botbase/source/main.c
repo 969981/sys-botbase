@@ -1752,6 +1752,7 @@ static void loadPerformanceProfile(void)
     hexOutputBlockBytes = profile.hex_block_bytes;
     usbSvcReadBytes = profile.usb_svc_read_bytes;
     usbAlignedBuffers = profile.usb_aligned_buffers;
+    tcpCoalesceSmallReplies = profile.tcp_coalesce_small_replies;
 }
 
 bool handle_connection()

@@ -407,6 +407,19 @@ static void test_usb_read_policy(void)
     }
     puts("USB read policy: 4 SVC caps, 5 rejected configs, 7 buffer sizes, page alignment and 128KiB chunk counts passed (host only).");
 }
+static void test_small_tcp_profile(void)
+{
+    PerformanceProfile p=performance_legacy();
+    assert(!p.tcp_coalesce_small_replies&&!performance_fast().tcp_coalesce_small_replies);
+    const char* good="Mode=Fast\nTcpCoalesceSmallReplies=true";
+    assert(performance_parse(good,strlen(good),&p)&&p.tcp_coalesce_small_replies);
+    const char* off="TcpCoalesceSmallReplies=false\nMode=Legacy";
+    assert(performance_parse(off,strlen(off),&p)&&!p.tcp_coalesce_small_replies);
+    const char* bad[]={"Mode=Fast\nTcpCoalesceSmallReplies=1","Mode=Fast\nTcpCoalesceSmallReplies=true\nTcpCoalesceSmallReplies=false"};
+    for(size_t i=0;i<sizeof bad/sizeof bad[0];i++)
+        assert(!performance_parse(bad[i],strlen(bad[i]),&p)&&!p.tcp_coalesce_small_replies&&p.sleep_ms==50);
+    puts("TCP small-reply config: defaults, explicit on/off and invalid/duplicate rejection passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -417,6 +430,7 @@ int main(void)
     test_hex_block_profile();
     test_usb_response();
     test_usb_read_policy();
+    test_small_tcp_profile();
     test_relative_read_ranges();
     test_pointer_read();
     test_metadata_query();

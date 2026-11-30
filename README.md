@@ -134,6 +134,10 @@ The parser no longer scans separators to estimate an argument count. It tokenize
 
 Verified release files are uploaded as an Actions artifact before attempting prerelease publication. A GitHub Release permission failure still fails the publish step; no permission bypass or release overwrite is attempted. The artifact remains available to authorized users for 30 days.
 
+### Experimental complete small TCP read responses
+
+`TcpCoalesceSmallReplies=true` (boot-only, default false in both profiles) emits the uppercase HEX and LF of read responses up to 1024 binary bytes through a single initial stdio write. Partial writes retain existing progress/error handling, and command-level flush, locks, echo and large streaming behavior remain. No direct socket send, no USB change, no promised packet boundary. Applies to contiguous, pointer and multi read results within the size limit. hexwrite byte metrics exclude LF as before, but timing now includes the combined LF write. Linux synthetic delay diagnostic observed ~41ms with deliberately split small replies and Nagle enabled; this is evidence for an experiment, not physical Switch timing.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

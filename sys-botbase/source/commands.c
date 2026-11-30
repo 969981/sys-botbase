@@ -18,6 +18,7 @@ bool coalesceReads = false;
 unsigned hexOutputBlockBytes = PERF_HEX_BLOCK_DEFAULT;
 unsigned usbSvcReadBytes = PERF_USB_SVC_DEFAULT;
 bool usbAlignedBuffers = false;
+bool tcpCoalesceSmallReplies = false;
 _Static_assert(PERF_USB_SVC_DEFAULT==MAX_LINE_LENGTH,"Preserve legacy read chunk size");
 // Main dispatcher owns HEX output under its existing locks. Bounded BSS,
 // no extra heap or large stack allocation for the experimental path.
@@ -366,11 +367,22 @@ static bool measuredHexWrite(const u8* data,size_t size)
     return ok;
 }
 
+static bool measuredSmallHexReply(const u8* data,size_t size)
+{
+    bool metrics=perf_command_active;
+    uint64_t start=perf_start(metrics),phase=0;
+    bool ok=legacy_hex_write_small_reply(stdout,data,size,metrics?observeHexStage:NULL,&phase);
+    perf_end(metrics,PERF_HEX,start,size,!ok);
+    return ok;
+}
+
 static void sendReadData(u8* data, u64 size)
 {
     if (usb) {
         USBResponse result = { .size = size, .data = data };
         sendUsbResponse(result);
+    } else if(tcpCoalesceSmallReplies && size<=LEGACY_HEX_SMALL_REPLY_BYTES) {
+        (void)measuredSmallHexReply(data,(size_t)size);
     } else {
         if (measuredHexWrite(data, (size_t)size))
             fputc('\n', stdout);
@@ -429,6 +441,7 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
     u8* out=buffer.data;
     if (!alreadyAttached) attach();
     u64 fetched = 0;
+    bool smallReply=!usb && tcpCoalesceSmallReplies && size<=LEGACY_HEX_SMALL_REPLY_BYTES;
     unsigned limit=usb?usbSvcReadBytes:MAX_LINE_LENGTH;
     if(limit!=32768 && limit!=65536 && limit!=131072) limit=MAX_LINE_LENGTH;
     while (fetched < size) {
@@ -441,7 +454,7 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
             sendReadFailure();
             return;
         }
-        if (!usb && !measuredHexWrite(out, (size_t)chunk)) {
+        if (!usb && !(smallReply?measuredSmallHexReply(out,(size_t)chunk):measuredHexWrite(out,(size_t)chunk))) {
             detach();
             read_buffer_release(&buffer);
             return;
@@ -450,7 +463,7 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
     }
     detach();
     if (usb) sendReadData(out, size);
-    else printf("\n");
+    else if(!smallReply) printf("\n");
     read_buffer_release(&buffer);
 }
 
