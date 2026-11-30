@@ -17,6 +17,7 @@ extern u64 pollRate;
 extern u32 fingerDiameter;
 extern bool usb;
 extern bool coalesceReads;
+extern unsigned hexOutputBlockBytes;
 extern u8* hdlmem;
 extern size_t hdlmem_size;
 

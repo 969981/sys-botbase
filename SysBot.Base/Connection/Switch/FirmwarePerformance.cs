@@ -83,12 +83,20 @@ public static class FirmwarePerformanceExtensions
     }
 
     /// <summary>Sequential, non-atomic snapshot. Query traffic can affect outer transport counters.</summary>
-    public static async Task<FirmwarePerformanceCounter[]> GetFirmwarePerformanceSnapshotAsync(this ISwitchConnectionAsync connection,CancellationToken token=default)
+    public static Task<FirmwarePerformanceCounter[]> GetFirmwarePerformanceSnapshotAsync(this ISwitchConnectionAsync connection,CancellationToken token=default) =>
+        SnapshotAsync(connection,false,token);
+
+    /// <summary>Explicit newer-firmware 13-stage snapshot. Older P1 firmware supports only the original 11 stages.</summary>
+    public static Task<FirmwarePerformanceCounter[]> GetExtendedFirmwarePerformanceSnapshotAsync(this ISwitchConnectionAsync connection,CancellationToken token=default) =>
+        SnapshotAsync(connection,true,token);
+
+    private static async Task<FirmwarePerformanceCounter[]> SnapshotAsync(ISwitchConnectionAsync connection,bool extended,CancellationToken token)
     {
-        var result=new FirmwarePerformanceCounter[Stages.Count];
+        var result=new FirmwarePerformanceCounter[Stages.Count+(extended?ExtendedHexStages.Count:0)];
         for(int i=0;i<result.Length;i++)
         {
-            result[i]=await connection.GetFirmwarePerformanceAsync(Stages[i],token).ConfigureAwait(false);
+            string stage=i<Stages.Count?Stages[i]:ExtendedHexStages[i-Stages.Count];
+            result[i]=await connection.GetFirmwarePerformanceAsync(stage,token).ConfigureAwait(false);
             if(!result[i].Enabled) throw new InvalidDataException("Firmware Metrics is disabled. Enable Metrics=true and reboot.");
             if(i>0 && result[i].TickFrequency!=result[0].TickFrequency) throw new InvalidDataException("Inconsistent firmware tick frequency.");
         }

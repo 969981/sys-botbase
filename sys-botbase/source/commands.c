@@ -10,9 +10,14 @@
 #include "performance_metrics.h"
 #include "relative_read.h"
 #include "read_buffer.h"
+#include "performance_profile.h"
 
 // Boot-only opt-in; default preserves individual SVC observation boundaries.
 bool coalesceReads = false;
+unsigned hexOutputBlockBytes = PERF_HEX_BLOCK_DEFAULT;
+// Main dispatcher owns HEX output under its existing locks. Bounded BSS,
+// no extra heap or large stack allocation for the experimental path.
+static char extendedHexScratch[PERF_HEX_BLOCK_MAX*2];
 
 
 //Controller:
@@ -339,12 +344,21 @@ static void observeHexStage(void* context,bool encoding,bool begin,size_t bytes,
 }
 static bool measuredHexWrite(const u8* data,size_t size)
 {
-    // Preserve fast default: no per-block sampling when metrics disabled.
-    if(!perf_command_active) return legacy_hex_write(stdout,data,size);
-    uint64_t start=perf_start(true),phase=0;
-    char encoded[LEGACY_HEX_BLOCK_BYTES*2];
-    bool ok=legacy_hex_write_buffered(stdout,data,size,encoded,LEGACY_HEX_BLOCK_BYTES,observeHexStage,&phase);
-    perf_end(true,PERF_HEX,start,size,!ok);
+    // Preserve default path and framing; larger blocks are opt-in only.
+    unsigned block=hexOutputBlockBytes;
+    if(block!=4096 && block!=8192) block=LEGACY_HEX_BLOCK_BYTES;
+    if(size<=LEGACY_HEX_BLOCK_BYTES) block=LEGACY_HEX_BLOCK_BYTES;
+    bool metrics=perf_command_active;
+    if(!metrics && block==LEGACY_HEX_BLOCK_BYTES) return legacy_hex_write(stdout,data,size);
+    uint64_t start=perf_start(metrics),phase=0;
+    bool ok;
+    if(block==LEGACY_HEX_BLOCK_BYTES) {
+        char encoded[LEGACY_HEX_BLOCK_BYTES*2];
+        ok=legacy_hex_write_buffered(stdout,data,size,encoded,block,metrics?observeHexStage:NULL,&phase);
+    } else {
+        ok=legacy_hex_write_buffered(stdout,data,size,extendedHexScratch,block,metrics?observeHexStage:NULL,&phase);
+    }
+    perf_end(metrics,PERF_HEX,start,size,!ok);
     return ok;
 }
 

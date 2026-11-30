@@ -8,8 +8,8 @@ using SysBot.Base;
 
 if(args.Length==0 || args[0]=="--help")
 {
-    Console.WriteLine("DevicePerformance wifi IP PORT legacy|fast FIRMWARE_LABEL COUNT REPORT [HEX_ADDRESS SIZE [large]] [--metrics]");
-    Console.WriteLine("DevicePerformance usb PORT legacy|fast FIRMWARE_LABEL COUNT REPORT [HEX_ADDRESS SIZE] [--metrics]");
+    Console.WriteLine("DevicePerformance wifi IP PORT legacy|fast FIRMWARE_LABEL COUNT REPORT [HEX_ADDRESS SIZE [large]] [--metrics|--metrics-extended]");
+    Console.WriteLine("DevicePerformance usb PORT legacy|fast FIRMWARE_LABEL COUNT REPORT [HEX_ADDRESS SIZE] [--metrics|--metrics-extended]");
     Console.WriteLine("DevicePerformance --self-test REPORT_DIRECTORY");
     Console.WriteLine("Default: getVersion only. Optional explicit readable address enables read-only memory benchmark; no writes or configuration commands. Stop other bot clients before running. FIRMWARE_LABEL is operator supplied, not detected.");
     return;
@@ -20,7 +20,8 @@ if(args[0]=="--self-test")
     await SelfTest(args[1]);
     return;
 }
-bool metrics=args[^1]=="--metrics";
+bool extendedMetrics=args[^1]=="--metrics-extended";
+bool metrics=extendedMetrics||args[^1]=="--metrics";
 if(metrics) args=args[..^1];
 if(args.Length==0) throw new ArgumentException("See --help.");
 if(args[0]!="wifi" && args[0]!="usb") throw new ArgumentException("Expected wifi or usb.");
@@ -59,16 +60,16 @@ if(wifi)
     var client=SwitchSocketAsync.CreateInstance(new SwitchConnectionConfig{IP=ip!,Port=port,Protocol=SwitchProtocol.WiFi});
     client.ApplyPerformanceProfile(profile,large);
     client.ResponseTimeout=TimeSpan.FromSeconds(10);
-    await Run(client,client.Connect,client.Disconnect,"wifi",profile,firmware,large,count,address,size,report,null,false,metrics);
+    await Run(client,client.Connect,client.Disconnect,"wifi",profile,firmware,large,count,address,size,report,null,false,metrics,extendedMetrics);
 }
 else
 {
     var client=new SwitchUSBAsync(port);
     client.ApplyPerformanceProfile(profile);
-    await Run(client,client.Connect,client.Disconnect,"usb",profile,firmware,false,count,address,size,report,null,false,metrics);
+    await Run(client,client.Connect,client.Disconnect,"usb",profile,firmware,false,count,address,size,report,null,false,metrics,extendedMetrics);
 }
 
-static async Task Run(ISwitchConnectionAsync client,Action connect,Action disconnect,string transport,PerformanceProfile profile,string firmware,bool large,int count,ulong? address,int size,string path,byte[]? expected,bool simulated,bool metrics)
+static async Task Run(ISwitchConnectionAsync client,Action connect,Action disconnect,string transport,PerformanceProfile profile,string firmware,bool large,int count,ulong? address,int size,string path,byte[]? expected,bool simulated,bool metrics,bool extendedMetrics)
 {
     int warmup=Math.Min(count,20);
     var samples=new long[count];
@@ -105,7 +106,7 @@ static async Task Run(ISwitchConnectionAsync client,Action connect,Action discon
         version=(await client.GetBotbaseVersion(stop.Token)).Trim();
         if(string.IsNullOrWhiteSpace(version)||version.Any(char.IsControl)) throw new IOException("Invalid version response.");
         for(int i=0;i<warmup;i++) await Probe();
-        if(metrics) metricsBefore=await client.GetFirmwarePerformanceSnapshotAsync(stop.Token);
+        if(metrics) metricsBefore=await (extendedMetrics?client.GetExtendedFirmwarePerformanceSnapshotAsync(stop.Token):client.GetFirmwarePerformanceSnapshotAsync(stop.Token));
         long beginAlloc=GC.GetTotalAllocatedBytes(true);
         long begin=Stopwatch.GetTimestamp();
         try
@@ -125,7 +126,7 @@ static async Task Run(ISwitchConnectionAsync client,Action connect,Action discon
         }
         if(metrics && metricsBefore is not null)
         {
-            metricsAfter=await client.GetFirmwarePerformanceSnapshotAsync(stop.Token);
+            metricsAfter=await (extendedMetrics?client.GetExtendedFirmwarePerformanceSnapshotAsync(stop.Token):client.GetFirmwarePerformanceSnapshotAsync(stop.Token));
             metricsDelta=metricsBefore.Zip(metricsAfter,FirmwarePerformanceDelta.Between).ToArray();
         }
     }
@@ -146,7 +147,7 @@ static async Task Run(ISwitchConnectionAsync client,Action connect,Action discon
         payloadMiBPerSecond=address.HasValue&&elapsed>0?(long)completed*size/1048576.0/elapsed:0,
         p50Ms=Percentile(.5),p95Ms=Percentile(.95),p99Ms=Percentile(.99),maxMs=Percentile(1),
         processAllocatedBytes=allocation,byteVerification=address.HasValue?(expected is null?"length-only; live memory may change":"fixture exact bytes"):"stable version",
-        firmwareMetricsRequested=metrics,firmwareMetricsBefore=metricsBefore,firmwareMetricsAfter=metricsAfter,firmwareMetricsDelta=metricsDelta,
+        firmwareMetricsRequested=metrics,firmwareExtendedMetricsRequested=extendedMetrics,firmwareMetricsBefore=metricsBefore,firmwareMetricsAfter=metricsAfter,firmwareMetricsDelta=metricsDelta,
         firmwareMetricsScope=metrics?"Sequential snapshots; diagnostic traffic perturbs rx/lock/flush/sleep. Stages overlap. Since-boot maximum is not interval maximum.":null,
         sdk=Environment.Version.ToString(),os=Environment.OSVersion.ToString(),
         assembly=typeof(SwitchSocketAsync).Assembly.FullName,utc=DateTimeOffset.UtcNow
@@ -173,7 +174,7 @@ static async Task SelfTest(string dir)
     try{FirmwarePerformanceDelta.Between(after,before);throw new Exception("Counter reset accepted.");}catch(InvalidDataException){}
     try{FirmwarePerformanceDelta.Between(before,after with {Enabled=false});throw new Exception("Disabled counter accepted.");}catch(InvalidDataException){}
     try{FirmwarePerformanceDelta.Between(before,after with {Count=ulong.MaxValue});throw new Exception("Saturated counter accepted.");}catch(InvalidDataException){}
-    foreach(var test in new[]{("version-legacy",PerformanceProfile.Legacy,false,false,false),("read-fast",PerformanceProfile.Fast,true,false,false),("read-fast-large",PerformanceProfile.Fast,true,true,false),("read-fast-metrics",PerformanceProfile.Fast,true,true,true)})
+    foreach(var test in new[]{("version-legacy",PerformanceProfile.Legacy,false,false,false,false),("read-fast",PerformanceProfile.Fast,true,false,false,false),("read-fast-large",PerformanceProfile.Fast,true,true,false,false),("read-fast-metrics",PerformanceProfile.Fast,true,true,true,false),("read-fast-extended",PerformanceProfile.Fast,true,true,true,true)})
     {
         const ulong address=0x10000;
         const int size=32768,count=3;
@@ -199,10 +200,10 @@ static async Task SelfTest(string dir)
                 if(line.StartsWith("getPerfStats ",StringComparison.Ordinal))
                 {
                     string stage=line["getPerfStats ".Length..];
-                    if(!test.Item5||!FirmwarePerformanceExtensions.Stages.Contains(stage)) throw new IOException("Unexpected metrics query.");
+                    if(!test.Item5||(!FirmwarePerformanceExtensions.Stages.Contains(stage)&&!(test.Item6&&FirmwarePerformanceExtensions.ExtendedHexStages.Contains(stage)))) throw new IOException("Unexpected metrics query.");
                     queries++;
-                    int c=stage=="read"||stage=="command"?commands:0;
-                    long b=stage=="read"?bytes:0;
+                    int c=stage=="read"||stage=="command"||stage=="hexencode"||stage=="hexwrite"?commands:0;
+                    long b=stage=="read"||stage=="hexencode"?bytes:stage=="hexwrite"?bytes*2:0;
                     await stream.WriteAsync(Encoding.ASCII.GetBytes($"P1 {stage} 1 1000 {c} {c*2L} {(c>0?2:0)} {b} 0\n"),stop.Token);
                     continue;
                 }
@@ -220,16 +221,22 @@ static async Task SelfTest(string dir)
         client.ApplyPerformanceProfile(test.Item2,test.Item4);
         try
         {
-            await Run(client,client.Connect,client.Disconnect,"wifi",test.Item2,"fixture",test.Item4,count,test.Item3?address:null,test.Item3?size:0,Path.Combine(dir,test.Item1+".json"),test.Item3?expected:null,true,test.Item5);
+            await Run(client,client.Connect,client.Disconnect,"wifi",test.Item2,"fixture",test.Item4,count,test.Item3?address:null,test.Item3?size:0,Path.Combine(dir,test.Item1+".json"),test.Item3?expected:null,true,test.Item5,test.Item6);
             await server.WaitAsync(TimeSpan.FromSeconds(10));
             int expectedCommands=test.Item3?2*count*(test.Item4?1:74):0;
             if(commands!=expectedCommands||maxChunk!=(test.Item3?(test.Item4?32768:448):0))throw new IOException("Fixture chunk policy mismatch.");
-            if(queries!=(test.Item5?22:0)) throw new IOException("Unexpected metric query count.");
+            if(queries!=(test.Item6?26:test.Item5?22:0)) throw new IOException("Unexpected metric query count.");
             if(test.Item5)
             {
                 using var report=JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(dir,test.Item1+".json")));
                 var read=report.RootElement.GetProperty("firmwareMetricsDelta").EnumerateArray().Single(x=>x.GetProperty("Stage").GetString()=="read");
                 if(read.GetProperty("Count").GetUInt64()!=count||read.GetProperty("Bytes").GetUInt64()!=count*size||read.GetProperty("TotalMilliseconds").GetDouble()!=count*2)throw new IOException("Measured delta report mismatch.");
+                var rows=report.RootElement.GetProperty("firmwareMetricsDelta");
+                if(rows.GetArrayLength()!=(test.Item6?13:11))throw new IOException("Snapshot schema mismatch.");
+                if(test.Item6) {
+                    var write=rows.EnumerateArray().Single(x=>x.GetProperty("Stage").GetString()=="hexwrite");
+                    if(write.GetProperty("Bytes").GetUInt64()!=2UL*count*size)throw new IOException("Extended ASCII byte count mismatch.");
+                }
             }
         }
         finally{stop.Cancel();}

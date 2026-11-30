@@ -106,6 +106,10 @@ AArch64 builds with NEON enabled use 16-byte table lookup/interleaved uppercase 
 
 The original eleven P1 counters and default DLL snapshot stay compatible. With Metrics=true, newer firmware additionally supports `getPerfStats hexencode` (pure encoding, input bytes) and `getPerfStats hexwrite` (stdio write, accepted ASCII bytes), one sample per block. Query explicitly with GetFirmwarePerformanceAsync; ExtendedHexStages exposes names. Existing hex counter still includes both stages and measurement overhead; flush remains separate and stdio write is not actual network delivery. No extra sampling with metrics off. Production block stays 2048 input bytes; host tests compare 512/2048/4096/8192/16384 blocks. No new block config until hardware evidence.
 
+### Experimental TCP output block sizes and extended probe
+
+Both default profiles retain 2048 raw bytes per HEX output block. To compare larger blocks on a real device, explicitly set HexBlockBytes=4096 or 8192 in performance.cfg and reboot. Only memory-read HEX output uses this option; small responses stay on the original path, USB is unaffected, and an extra fixed 16KiB BSS scratch region is reserved. No heap allocations or new wire framing. Invalid/duplicate config falls back to Legacy. The option is experimental, not a measured speedup. DevicePerformance --metrics-extended collects all 13 stages before and after the measurement (26 queries). Use only firmware supporting both newer stages, with Metrics=true. --metrics still collects the original 11; without either option no diagnostic commands are sent. Firmware label is supplied by operator; compare separate runs with the same device, workload and network.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

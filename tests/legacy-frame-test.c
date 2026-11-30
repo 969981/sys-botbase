@@ -321,6 +321,20 @@ static void test_parser_inline(void)
     for(size_t i=0;i<1500;i++) assert(longLine[i]=='a');
     puts("Command parser: inline/heap thresholds, 4096 arguments, nested callback, original echo bytes and long token passed (host only).");
 }
+static void test_hex_block_profile(void)
+{
+    PerformanceProfile p=performance_legacy();
+    assert(p.hex_block_bytes==2048 && performance_fast().hex_block_bytes==2048);
+    const char* good[]={"Mode=Fast\nHexBlockBytes=2048","HexBlockBytes=4096\nMode=Legacy","[Performance]\nMode=Fast\nHexBlockBytes=8192"};
+    for(size_t i=0;i<3;i++) {
+        assert(performance_parse(good[i],strlen(good[i]),&p));
+        assert(p.hex_block_bytes==(2048u<<i));
+    }
+    const char* bad[]={"Mode=Fast\nHexBlockBytes=0","Mode=Fast\nHexBlockBytes=16384","Mode=Fast\nHexBlockBytes=4096\nHexBlockBytes=8192","Mode=Fast\nHexBlockBytes=4096x","Mode=Fast\nHexBlockBytes=18446744073709551616"};
+    for(size_t i=0;i<sizeof bad/sizeof bad[0];i++)
+        assert(!performance_parse(bad[i],strlen(bad[i]),&p)&&p.hex_block_bytes==2048&&p.sleep_ms==50);
+    puts("HEX block profile: 3 sizes, 5 invalid cases and Legacy/Fast defaults passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -328,6 +342,7 @@ int main(void)
     test_async_reply_owner();
     test_performance_profile();
     test_performance_metrics();
+    test_hex_block_profile();
     test_relative_read_ranges();
     test_pointer_read();
     test_metadata_query();

@@ -1741,6 +1741,7 @@ static void loadPerformanceProfile(void)
     firmwareTcpNoDelay = profile.tcp_no_delay;
     perf_enabled = profile.metrics;
     coalesceReads = profile.coalesce_reads;
+    hexOutputBlockBytes = profile.hex_block_bytes;
 }
 
 bool handle_connection()
