@@ -2,10 +2,24 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#ifndef _WIN32
 #include <sys/time.h>
+#endif
 
 // Test-only ABI witness, built against the same Linux headers as the smoke.
 // No device enumeration, open, claim or submit.
+const char* usb_test_native_version(void) { return libusb_get_version()->describe; }
+unsigned usb_test_native_version_component(unsigned index)
+{
+    const struct libusb_version* v=libusb_get_version();
+    switch(index) {
+        case 0: return v->major;
+        case 1: return v->minor;
+        case 2: return v->micro;
+        case 3: return v->nano;
+        default: return 0;
+    }
+}
 size_t usb_test_layout(unsigned index)
 {
     static const size_t layout[]={

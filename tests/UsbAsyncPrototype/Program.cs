@@ -163,6 +163,6 @@ await PendingTransferRegistryTests.Run();
 
 if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") await NativeCallbackBridgeTests.Run();
 
-if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") await NativeConnectionTests.Run();
+if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1" && OperatingSystem.IsLinux()) await NativeConnectionTests.Run();
 
 if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") await NativeDeviceProbe.TestRejectedSubmission();

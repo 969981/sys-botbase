@@ -299,9 +299,61 @@ jobs:
           path: reports/
           if-no-files-found: warn
 
+  usb-native-windows:
+    name: Windows x64 native USB ABI and callbacks
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-pkgconf
+      - name: Build Windows native witness
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/usb-native-windows reports
+          pkg-config --modversion libusb-1.0 | tee reports/usb-native-windows-version.txt
+          gcc -std=gnu11 -O2 -Wall -Wextra -Werror -shared tests/usb-native-abi-shim.c $(pkg-config --cflags --libs libusb-1.0) -Wl,--export-all-symbols -o dist/usb-native-windows/usb-prototype-abi.dll
+          cp /ucrt64/bin/libusb-1.0.dll dist/usb-native-windows/
+          for dependency in libgcc_s_seh-1.dll libwinpthread-1.dll; do
+            if [ -f "/ucrt64/bin/$dependency" ]; then cp "/ucrt64/bin/$dependency" dist/usb-native-windows/; fi
+          done
+          objdump -p dist/usb-native-windows/usb-prototype-abi.dll > reports/usb-native-windows-pe.txt
+      - name: Verify Windows x64 ABI and callback ownership
+        shell: pwsh
+        run: |
+          $env:USB_NATIVE_ABI_TEST = '1'
+          $env:PATH = "$(Join-Path $PWD 'dist/usb-native-windows');$env:PATH"
+          dotnet --info
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet info failed' }
+          dotnet run --project tests/UsbAsyncPrototype/UsbAsyncPrototype.csproj -c Release | Tee-Object -FilePath reports/usb-native-windows.log
+          if ($LASTEXITCODE -ne 0) { throw 'Windows native USB test failed' }
+          if (-not (Select-String -Path reports/usb-native-windows.log -Pattern 'X64; libusb' -Quiet)) { throw 'Expected Windows x64 native witness' }
+          if (-not (Select-String -Path reports/usb-native-windows.log -Pattern '1024 native field round trips passed' -Quiet)) { throw 'Native ABI test missing' }
+          if (-not (Select-String -Path reports/usb-native-windows.log -Pattern '135 C-to-C# callbacks, six error terminal statuses' -Quiet)) { throw 'Native callback test missing' }
+          if (-not (Select-String -Path reports/usb-native-windows.log -Pattern '128 null-device rejections' -Quiet)) { throw 'Native submission guard test missing' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usb-develop-windows-native-report
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
+
   bundle:
     name: Verify and bundle firmware + DLL
-    needs: [firmware, dll, acnh-dll, protocol-tests, api-compat, upstream-compat, consumer-compat]
+    needs: [firmware, dll, acnh-dll, protocol-tests, api-compat, upstream-compat, consumer-compat, usb-native-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

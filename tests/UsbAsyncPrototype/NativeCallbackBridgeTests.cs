@@ -65,7 +65,7 @@ internal static class NativeCallbackBridgeTests
         await registry.BeginClose().WaitAsync(TimeSpan.FromSeconds(5));
         Check(registry.PendingCount==0,"native frame drain");
 
-        foreach(var entry in new[]{(2,TransferStatus.TimedOut),(3,TransferStatus.Cancelled),(5,TransferStatus.NoDevice)})
+        foreach(var entry in new[]{(1,TransferStatus.Error),(2,TransferStatus.TimedOut),(3,TransferStatus.Cancelled),(4,TransferStatus.Stall),(5,TransferStatus.NoDevice),(6,TransferStatus.Overflow)})
         {
             var pending=new PendingTransferRegistry();
             var buffer=new byte[16];
@@ -91,6 +91,6 @@ internal static class NativeCallbackBridgeTests
         bool refused=false;
         try{rejected.Start(closed);}catch(IOException){refused=true;}
         Check(refused&&rejected.Releases==1,"rejected cleanup");
-        Console.WriteLine("USB native callback bridge: 128KiB frame, 135 C-to-C# callbacks, three terminal statuses, synthetic submit failure and rejected admission passed (no device submission).");
+        Console.WriteLine("USB native callback bridge: 128KiB frame, 135 C-to-C# callbacks, six error terminal statuses, synthetic submit failure and rejected admission passed (no device submission).");
     }
 }

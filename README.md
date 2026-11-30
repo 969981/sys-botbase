@@ -181,6 +181,10 @@ LD_LIBRARY_PATH="/tmp:${LD_LIBRARY_PATH:-}" dotnet run --project tests/UsbAsyncP
 
 Replace 1 with the actual last physical port number. No configuration change, driver detach, memory access, retry or automatic probe in CI. CI verifies 128 null-device wrapper rejections (does not call libusb_submit_transfer on null), cleanup and prior callback fixtures. A timeout abandons the outer wait, never frees an outstanding transfer; failed drain retains resources until the standalone process exits. Physical submit/cancel and successful device communication are not yet verified; Windows ABI and production integration remain pending.
 
+### Windows x64 native ABI gate
+
+A separate Windows runner builds the C witness with MSYS2 UCRT64 and its installed libusb package (version recorded, not the production NuGet native runtime). The shim exports Cdecl entry points; the managed callback uses Winapi to match libusb LIBUSB_CALL on Windows and the platform default on Linux. The Windows test verifies pointer/structure size, 12 offsets, 1024 native field round trips, 135 frame callbacks, six error terminal statuses and 128 guarded null-device rejections. No device discovery, event context or physical connection is attempted in Windows CI: libusb's NO_DEVICE_DISCOVERY option applies only to Linux. The Windows x64 test is a release gate but does not prove x86/ARM64 Windows ABI, actual WinUSB/libusbK behavior, or hardware performance. No production DLL dependency change.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

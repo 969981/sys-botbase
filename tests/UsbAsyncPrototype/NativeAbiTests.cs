@@ -19,6 +19,8 @@ internal static class NativeAbiTests
     }
 
     [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
+    private static extern uint usb_test_native_version_component(uint index);
+    [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
     private static extern nuint usb_test_layout(uint index);
     [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
     private static extern IntPtr usb_test_allocate();
@@ -44,6 +46,7 @@ internal static class NativeAbiTests
 
     internal static void Run()
     {
+        Console.WriteLine($"USB native runtime: {RuntimeInformation.OSDescription}; {RuntimeInformation.ProcessArchitecture}; libusb {usb_test_native_version_component(0)}.{usb_test_native_version_component(1)}.{usb_test_native_version_component(2)}.{usb_test_native_version_component(3)}");
         Check((nuint)IntPtr.Size==usb_test_layout(0),"Native pointer size");
         Check((nuint)Marshal.SizeOf<NativeTransfer>()==usb_test_layout(1),"Native transfer size");
         string[] fields={nameof(NativeTransfer.Device),nameof(NativeTransfer.Flags),
@@ -76,8 +79,12 @@ internal static class NativeAbiTests
             finally { usb_test_free(ptr); }
         }
         Console.WriteLine("USB managed ABI: pointer, size, 12 offsets and 1024 native field round trips passed.");
-        for(int i=0;i<32;i++) EventCycle();
-        Console.WriteLine("USB native event thread: 32 context start/pump/interrupt/join/free cycles passed (no devices or submitted transfers).");
+        if(OperatingSystem.IsLinux())
+        {
+            for(int i=0;i<32;i++) EventCycle();
+            Console.WriteLine("USB native event thread: 32 context start/pump/interrupt/join/free cycles passed (no devices or submitted transfers).");
+        }
+        else Console.WriteLine("USB native event context skipped: no-discovery option is Linux-only.");
     }
 
     private static void EventCycle()

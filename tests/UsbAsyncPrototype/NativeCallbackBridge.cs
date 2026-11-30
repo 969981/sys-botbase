@@ -9,7 +9,9 @@ namespace UsbAsyncPrototype;
 internal sealed class NativeCallbackBridge
 {
     private const string Library="usb-prototype-abi";
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    // LIBUSB_CALL is WINAPI on Windows and the platform default elsewhere.
+    // The C shim exports ordinary Cdecl entry points independently.
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void Callback(IntPtr transfer);
     private static readonly Callback callback=OnNativeCompletion;
     [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
