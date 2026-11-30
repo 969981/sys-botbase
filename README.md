@@ -124,6 +124,10 @@ For real-device comparison, `UsbSvcReadBytes=32768`, `65536`, or `131072` change
 
 SwitchUSB.ReadTransferSizeOverride (null by default) accepts 4096/8192/16384/32768/65536/131072 bytes. Set while idle; both host profiles keep the legacy LibUsbDotNet default unless explicitly overridden. The cap is captured once per response and only changes payload request length, never the 4-byte header, command framing, timeout or write chunk size. Partial successful reads advance by actual bytes; zero/invalid progress and native errors disconnect. DevicePerformance USB accepts --usb-chunk=32768 before the optional metrics flag and records the requested override. Physical USB validation is required; this is synchronous endpoint I/O, not native async URB pipelining.
 
+### TCP delay diagnostics
+
+Linux-only `python3 tests/tcp-delay-diagnostic.py --report reports/tcp-delay-diagnostic.json` compares server TCP_NODELAY, receiver TCP_QUICKACK hints (default/delayed/quick), single vs split response writes (deliberate 1ms gap), and independent 50ms post-response application pacing. All cases verify exact response bytes. Latency percentiles and counts >=30/40ms are diagnostic, not release performance thresholds. This is a synthetic localhost fixture, not the DLL or Switch network stack, and TCP_QUICKACK is a transient hint rather than a guaranteed ACK schedule. No production transport settings change. Use physical-device measurements and packet capture to attribute any actual ~40ms delay.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.
