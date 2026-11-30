@@ -64,12 +64,16 @@ public static class FirmwarePerformanceExtensions
 {
     public static IReadOnlyList<string> Stages { get; } = Array.AsReadOnly(new[]{"command","rx","lock","attach","detach","metadata","read","hex","flush","usbtx","sleep"});
 
+    /// <summary>Optional newer P1 stages. Not included in the original 11-stage snapshot.</summary>
+    public static IReadOnlyList<string> ExtendedHexStages { get; } = Array.AsReadOnly(new[]{"hexencode","hexwrite"});
+
     /// <summary>Explicit opt-in for firmware known to support P1. Unsupported firmware may time out; reconnect after failure.</summary>
     public static async Task<FirmwarePerformanceCounter> GetFirmwarePerformanceAsync(this ISwitchConnectionAsync connection,string stage,CancellationToken token=default)
     {
         ArgumentNullException.ThrowIfNull(connection);
         bool valid=false;
         foreach(string s in Stages) if(s==stage){valid=true;break;}
+        if(!valid) foreach(string s in ExtendedHexStages) if(s==stage){valid=true;break;}
         if(!valid) throw new ArgumentOutOfRangeException(nameof(stage));
         bool tcp=connection is SwitchSocketAsync;
         if(!tcp && connection is not SwitchUSBAsync) throw new NotSupportedException("Expected enhanced TCP or USB transport.");

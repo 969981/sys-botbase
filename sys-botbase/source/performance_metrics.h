@@ -8,7 +8,7 @@
 typedef enum {
     PERF_COMMAND, PERF_RX, PERF_LOCK, PERF_ATTACH, PERF_DETACH,
     PERF_METADATA, PERF_READ, PERF_HEX, PERF_FLUSH, PERF_USB_TX,
-    PERF_SLEEP, PERF_STAGE_COUNT
+    PERF_SLEEP, PERF_HEX_ENCODE, PERF_HEX_WRITE, PERF_STAGE_COUNT
 } PerfStage;
 typedef struct {
     uint64_t count, ticks, max_ticks, bytes, errors;
@@ -27,7 +27,7 @@ static inline void perf_record(PerfCounter* counter,uint64_t elapsed,uint64_t by
 }
 static inline const char* perf_stage_name(PerfStage stage)
 {
-    static const char* const names[]={"command","rx","lock","attach","detach","metadata","read","hex","flush","usbtx","sleep"};
+    static const char* const names[]={"command","rx","lock","attach","detach","metadata","read","hex","flush","usbtx","sleep","hexencode","hexwrite"};
     return (unsigned)stage<PERF_STAGE_COUNT?names[stage]:NULL;
 }
 static inline int perf_stage_find(const char* name)

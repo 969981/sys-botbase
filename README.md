@@ -102,6 +102,10 @@ The scalar HEX/decimal decoder converts valid digit pairs directly instead of ca
 
 AArch64 builds with NEON enabled use 16-byte table lookup/interleaved uppercase HEX encoding and 32-character validated HEX decode. All invalid vector blocks fall back to the permissive scalar decoder without writing partial SIMD results; odd digits, tails and decimal input preserve legacy behavior. Non-ARM64 builds use scalar automatically; define LEGACY_HEX_FORCE_SCALAR for diagnostic builds. No new protocol or persistent buffers. ARM64 Linux QEMU tests verify selected NEON and forced scalar paths, not physical Switch speed; firmware build is a separate ARM64 target.
 
+### Extended HEX metrics
+
+The original eleven P1 counters and default DLL snapshot stay compatible. With Metrics=true, newer firmware additionally supports `getPerfStats hexencode` (pure encoding, input bytes) and `getPerfStats hexwrite` (stdio write, accepted ASCII bytes), one sample per block. Query explicitly with GetFirmwarePerformanceAsync; ExtendedHexStages exposes names. Existing hex counter still includes both stages and measurement overhead; flush remains separate and stdio write is not actual network delivery. No extra sampling with metrics off. Production block stays 2048 input bytes; host tests compare 512/2048/4096/8192/16384 blocks. No new block config until hardware evidence.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

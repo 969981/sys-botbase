@@ -158,6 +158,47 @@ static void benchmark_decode(void)
     printf("Host 8 MiB decoding: strtoul %.3f ms, scalar %.3f ms, selected %.3f ms; NEON=%d (not Switch throughput).\n",a*1000,scalar_time*1000,b*1000,LEGACY_HEX_HAS_NEON);
     free(input);free(old);free(fast);free(scalar);
 }
+typedef struct {
+    size_t blocks, encoded, written;
+    int state;
+} HexObservation;
+static void observe(void* context,bool encoding,bool begin,size_t bytes,bool ok)
+{
+    HexObservation* o=context;
+    assert(ok);
+    assert(o->state==(encoding?(begin?0:1):(begin?2:3)));
+    if(!begin&&encoding) o->encoded+=bytes;
+    if(!begin&&!encoding) { o->written+=bytes; o->blocks++; }
+    o->state=(o->state+1)%4;
+}
+static void compare_output_blocks(void)
+{
+    const size_t blocks[]={512,2048,4096,8192,16384};
+    const size_t n=32769;
+    uint8_t* data=malloc(n);char* expected=malloc(n*2),*actual=malloc(n*2);
+    assert(data&&expected&&actual);
+    for(size_t i=0;i<n;i++)data[i]=(uint8_t)i;
+    legacy_hex_encode_scalar(data,n,expected);
+    for(size_t j=0;j<sizeof blocks/sizeof blocks[0];j++) {
+        size_t block=blocks[j];
+        char* scratch=malloc(block*2);assert(scratch);
+        FILE* sink=tmpfile();assert(sink);
+        HexObservation o={0};
+        assert(legacy_hex_write_buffered(sink,data,n,scratch,block,observe,&o));
+        assert(o.state==0&&o.encoded==n&&o.written==2*n&&o.blocks==(n+block-1)/block);
+        assert(fflush(sink)==0);rewind(sink);
+        assert(fread(actual,1,n*2,sink)==n*2&&fgetc(sink)==EOF&&!memcmp(expected,actual,n*2));
+        fclose(sink);
+        sink=fopen("/dev/null","wb");assert(sink);
+        double begin=seconds();
+        for(int k=0;k<128;k++)assert(legacy_hex_write_buffered(sink,data,n,scratch,block,NULL,NULL));
+        assert(fflush(sink)==0);
+        printf("Host HEX block %zu: %zu blocks per request, %.3f ms for 128 requests (stdio fixture only).\n",block,o.blocks,(seconds()-begin)*1000);
+        fclose(sink);free(scratch);
+    }
+    free(data);free(expected);free(actual);
+    puts("HEX output blocks: 5 sizes, exact bytes, observer stage order and byte counts passed.");
+}
 int main(void)
 {
 #ifdef EXPECT_NEON
@@ -165,6 +206,7 @@ int main(void)
 #endif
     compare_decode();
     compare_vector_boundaries();
+    compare_output_blocks();
     benchmark_decode();
     const size_t sizes[]={0,1,8,256,344,448,2047,2048,2049,22016,32768,131072,1048576};
     for (size_t i=0;i<sizeof sizes/sizeof sizes[0];i++) compare(sizes[i]);

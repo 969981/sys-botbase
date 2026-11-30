@@ -331,11 +331,20 @@ static bool validReadRange(u64 address, u64 size)
     return size <= SIZE_MAX && size <= UINT64_MAX - address;
 }
 
+static void observeHexStage(void* context,bool encoding,bool begin,size_t bytes,bool ok)
+{
+    uint64_t* tick=context;
+    if(begin) *tick=perf_start(true);
+    else perf_end(true,encoding?PERF_HEX_ENCODE:PERF_HEX_WRITE,*tick,bytes,!ok);
+}
 static bool measuredHexWrite(const u8* data,size_t size)
 {
-    uint64_t start=perf_start(perf_command_active);
-    bool ok=legacy_hex_write(stdout,data,size);
-    perf_end(perf_command_active,PERF_HEX,start,size,!ok);
+    // Preserve fast default: no per-block sampling when metrics disabled.
+    if(!perf_command_active) return legacy_hex_write(stdout,data,size);
+    uint64_t start=perf_start(true),phase=0;
+    char encoded[LEGACY_HEX_BLOCK_BYTES*2];
+    bool ok=legacy_hex_write_buffered(stdout,data,size,encoded,LEGACY_HEX_BLOCK_BYTES,observeHexStage,&phase);
+    perf_end(true,PERF_HEX,start,size,!ok);
     return ok;
 }
 

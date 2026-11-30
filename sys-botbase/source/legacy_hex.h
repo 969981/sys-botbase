@@ -29,23 +29,39 @@ static inline void legacy_hex_encode(const uint8_t* input,size_t count,char* out
     legacy_hex_encode_scalar(input,count,output);
 }
 
-// Bounded stack use; never allocate a full ASCII response.
-// A short fwrite is retried while progress is possible.
-static inline bool legacy_hex_write(FILE* stream, const uint8_t* input, size_t count)
+typedef void (*LegacyHexObserver)(void* context,bool encoding,bool begin,size_t bytes,bool ok);
+
+// The caller supplies a bounded scratch buffer of 2*block_bytes bytes.
+// Observer is optional; encoding counts input bytes, writing counts
+// successfully accepted ASCII bytes (not necessarily transmitted on wire).
+static inline bool legacy_hex_write_buffered(FILE* stream,const uint8_t* input,size_t count,char* encoded,size_t block_bytes,LegacyHexObserver observer,void* context)
 {
-    char encoded[LEGACY_HEX_BLOCK_BYTES * 2];
-    while (count) {
-        size_t n = count < LEGACY_HEX_BLOCK_BYTES ? count : LEGACY_HEX_BLOCK_BYTES;
-        legacy_hex_encode(input, n, encoded);
-        size_t written = 0;
-        while (written < n * 2) {
-            size_t k = fwrite(encoded + written, 1, n * 2 - written, stream);
-            if (!k || ferror(stream)) return false;
-            written += k;
+    if(!block_bytes||block_bytes>SIZE_MAX/2) return false;
+    while(count) {
+        size_t n=count<block_bytes?count:block_bytes;
+        if(observer) observer(context,true,true,n,true);
+        legacy_hex_encode(input,n,encoded);
+        if(observer) observer(context,true,false,n,true);
+        if(observer) observer(context,false,true,n*2,true);
+        size_t written=0;
+        bool ok=true;
+        while(written<n*2) {
+            size_t k=fwrite(encoded+written,1,n*2-written,stream);
+            written+=k;
+            if(!k||ferror(stream)) { ok=false; break; }
         }
-        input += n;
-        count -= n;
+        if(observer) observer(context,false,false,written,ok);
+        if(!ok) return false;
+        input+=n;
+        count-=n;
     }
     return true;
+}
+
+// Bounded stack use; original production block size remains 2048 bytes.
+static inline bool legacy_hex_write(FILE* stream,const uint8_t* input,size_t count)
+{
+    char encoded[LEGACY_HEX_BLOCK_BYTES*2];
+    return legacy_hex_write_buffered(stream,input,count,encoded,LEGACY_HEX_BLOCK_BYTES,NULL,NULL);
 }
 #endif

@@ -154,7 +154,8 @@ static void test_performance_metrics(void)
     assert(!performance_parse(bad,strlen(bad),&p) && !p.metrics && p.sleep_ms==50);
     const char* duplicate="Mode=Fast\nMetrics=true\nMetrics=false";
     assert(!performance_parse(duplicate,strlen(duplicate),&p) && !p.metrics);
-    puts("Firmware metrics: 11 stages, accumulation, saturation and default-off config passed (host only).");
+    assert(PERF_SLEEP==10 && PERF_HEX_ENCODE==11 && PERF_HEX_WRITE==12 && PERF_STAGE_COUNT==13);
+    puts("Firmware metrics: 13 stages, original indices, accumulation, saturation and default-off config passed (host only).");
 }
 static void test_relative_read_ranges(void)
 {
