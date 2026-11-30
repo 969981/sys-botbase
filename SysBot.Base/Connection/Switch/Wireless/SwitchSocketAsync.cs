@@ -58,6 +58,34 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
     // Upstream sys-botbase input buffer: 344 * 32 * 2 = 22016 characters.
     private const int SafeWiFiWriteChunkBytes = 0x1000;
 
+    private int? _readTransferSizeOverride;
+    private int? _readInterChunkDelayMilliseconds;
+
+    /// <summary>Optional read-only chunk limit for verified firmware. Null preserves MaximumTransferSize.</summary>
+    public int? ReadTransferSizeOverride
+    {
+        get => _readTransferSizeOverride;
+        set
+        {
+            if (value is < 1 or > 1024 * 1024)
+                throw new ArgumentOutOfRangeException(nameof(value));
+            _readTransferSizeOverride = value;
+        }
+    }
+
+    /// <summary>Optional delay between read chunks. Null preserves legacy pacing including its final delay.
+    /// An explicit value applies only between chunks; writes are unaffected.</summary>
+    public int? ReadInterChunkDelayMilliseconds
+    {
+        get => _readInterChunkDelayMilliseconds;
+        set
+        {
+            if (value is < 0)
+                throw new ArgumentOutOfRangeException(nameof(value));
+            _readInterChunkDelayMilliseconds = value;
+        }
+    }
+
     private static string DescribeCommand(byte[] command)
     {
         int eol = Array.IndexOf(command, (byte)'\n');
@@ -587,24 +615,27 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
 
     private async Task<byte[]> Read(ICommandBuilder b, ulong offset, int length, CancellationToken token)
     {
-        if (length <= MaximumTransferSize)
-        {
-            var cmd = b.Peek(offset, length);
-            return await ReadBytesFromCmdAsync(cmd, length, token).ConfigureAwait(false);
-        }
+        int chunkSize = ReadTransferSizeOverride ?? MaximumTransferSize;
+        int? delayOverride = ReadInterChunkDelayMilliseconds;
+        if (length < 0)
+            throw new ArgumentOutOfRangeException(nameof(length));
+        if (chunkSize <= 0)
+            throw new InvalidOperationException("Invalid sys-botbase Wi-Fi read chunk size.");
+        if (length <= chunkSize)
+            return await ReadBytesFromCmdAsync(b.Peek(offset, length), length, token).ConfigureAwait(false);
 
+        int delay = delayOverride ?? ((MaximumTransferSize / DelayFactor) + BaseDelay);
         byte[] result = new byte[length];
-        for (int i = 0; i < length; i += MaximumTransferSize)
+        int i = 0;
+        while (i < length)
         {
-            int len = MaximumTransferSize;
-            int delta = length - i;
-            if (delta < MaximumTransferSize)
-                len = delta;
-
-            var cmd = b.Peek(offset + (uint)i, len);
+            int len = Math.Min(chunkSize, length - i);
+            var cmd = b.Peek(checked(offset + (uint)i), len);
             var bytes = await ReadBytesFromCmdAsync(cmd, len, token).ConfigureAwait(false);
             bytes.CopyTo(result, i);
-            await Task.Delay((MaximumTransferSize / DelayFactor) + BaseDelay, token).ConfigureAwait(false);
+            i += len;
+            if (delayOverride is null || i < length)
+                await Task.Delay(delay, token).ConfigureAwait(false);
         }
         return result;
     }

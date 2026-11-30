@@ -11,6 +11,7 @@
 #include <switch.h>
 #include "commands.h"
 #include "args.h"
+#include "legacy_frame.h"
 #include "util.h"
 #include "freeze.h"
 #include <poll.h>
@@ -1408,19 +1409,19 @@ void wifiMainLoop()
                 int len = recv(fd, chunk, sizeof chunk, 0);
                 if (len <= 0 || !input) closed = true;
                 else for (int j = 0; j < len; j++) {
-                    if (chunk[j] == '\n') {
-                        input->line[input->used] = 0;
+                    LegacyLineResult frame = legacy_line_feed(input->line, sizeof(input->line), &input->used, chunk[j]);
+                    if (frame == LEGACY_LINE) {
                         fflush(stdout);
                         if (dup2(fd, STDOUT_FILENO) < 0) { closed = true; break; }
                         parseArgs(input->line, &argmain);
                         if (echoCommands) printf("%s\n", input->line);
                         input->used = 0;
                         fflush(stdout);
-                    } else if (input->used >= sizeof(input->line) - 1 || chunk[j] == '\0') {
+                    } else if (frame == LEGACY_INVALID) {
                         // Invalid frame: disconnect rather than parse a truncated command.
                         closed = true;
                         break;
-                    } else input->line[input->used++] = chunk[j];
+                    }
                 }
             }
             if (closed || (events & (POLLERR | POLLNVAL)) || ((events & POLLHUP) && !(events & POLLIN))) {
@@ -1440,7 +1441,7 @@ void usbMainLoop()
     while (true) {
         u32 declared = 0;
         size_t len = usbCommsRead(&declared, sizeof declared);
-        if (len != sizeof declared || declared < 3 || declared > MAX_USB_COMMAND_LENGTH) {
+        if (!legacy_usb_header_valid(declared, len, MAX_USB_COMMAND_LENGTH)) {
             // No safe resynchronization marker exists in the legacy stream.
             // Reset the transport rather than interpreting leftover payload as a header.
             if (len != 0) {
@@ -1461,7 +1462,7 @@ void usbMainLoop()
         len = usbCommsRead(line, declared);
         // Legacy SysBot.Base sends declared = command bytes + 2 but may omit CRLF.
         // Also accept senders that transmit the full declared frame.
-        if (len != declared && len != declared - 2) {
+        if (!legacy_usb_payload_valid(declared, len)) {
             free(line);
             usbCommsExit();
             if (R_FAILED(usbCommsInitialize())) return;

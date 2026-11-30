@@ -93,9 +93,39 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  protocol-tests:
+    name: Legacy protocol regression and loopback benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Host firmware framing tests (ASan / UBSan)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          clang -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -I sys-botbase/source tests/legacy-frame-test.c sys-botbase/source/args.c -o /tmp/legacy-frame-test
+          /tmp/legacy-frame-test | tee reports/firmware-host-tests.txt
+      - name: DLL TCP loopback tests and benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet run --project tests/LegacyProtocol/LegacyProtocol.csproj -c Release -- reports/tcp-loopback.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usb-develop-protocol-report
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
+
   bundle:
     name: Verify and bundle firmware + DLL
-    needs: [firmware, dll]
+    needs: [firmware, dll, protocol-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
