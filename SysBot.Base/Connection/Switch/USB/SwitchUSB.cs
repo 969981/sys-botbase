@@ -102,10 +102,8 @@ public abstract class SwitchUSB : IConsoleConnection
     {
         lock (_sync)
         {
-            var response = ReadBulkUSB();
-            if (response.Length > buffer.Length) throw new IOException("USB response exceeds destination.");
-            response.CopyTo(buffer, 0);
-            return response.Length;
+            ArgumentNullException.ThrowIfNull(buffer);
+            return ReadBulkIntoUSB(buffer);
         }
     }
     public void Reset() { Disconnect(); Connect(); }
@@ -145,36 +143,63 @@ public abstract class SwitchUSB : IConsoleConnection
         return response;
     }
 
+    private static int ReadResponseHeader(UsbEndpointReader endpoint,int readDelay)
+    {
+        if (readDelay != 0) Thread.Sleep(readDelay);
+        Span<byte> header=stackalloc byte[4];
+        var ec=endpoint.Read(header,5000,out int received);
+        if(ec!=Error.Success||received!=header.Length)
+            throw new IOException($"USB header failed: {ec}, {received}/4.");
+        int size=BinaryPrimitives.ReadInt32LittleEndian(header);
+        if(size<0||size>MaxResponseBytes) throw new IOException("Invalid USB response length.");
+        return size;
+    }
+
+    private static void ReadResponsePayload(UsbEndpointReader endpoint,Span<byte> buffer,int readDelay)
+    {
+        int offset=0;
+        while(offset<buffer.Length)
+        {
+            if(readDelay!=0) Thread.Sleep(readDelay);
+            int want=Math.Min(UsbEndpointReader.DefReadBufferSize,buffer.Length-offset);
+            var ec=endpoint.Read(buffer,offset,want,5000,out int n);
+            if(ec!=Error.Success||n<=0||n>want)
+                throw new IOException($"USB payload failed: {ec}, {n}/{want}.");
+            offset+=n;
+        }
+    }
+
     protected byte[] ReadBulkUSB()
     {
-        lock (_sync)
+        lock(_sync)
         {
             try
             {
-                int readDelay = ReadDelayMilliseconds;
-                if (readDelay != 0) Thread.Sleep(readDelay);
-                var endpoint = reader ?? throw new IOException("USB device not connected.");
-                Span<byte> header = stackalloc byte[4];
-                var ec = endpoint.Read(header, 5000, out int received);
-                if (ec != Error.Success || received != header.Length)
-                    throw new IOException($"USB header failed: {ec}, {received}/4.");
-                int size = BinaryPrimitives.ReadInt32LittleEndian(header);
-                if (size < 0 || size > MaxResponseBytes) throw new IOException("Invalid USB response length.");
-                var buffer = new byte[size];
-                int offset = 0;
-                while (offset < size)
-                {
-                    if (readDelay != 0) Thread.Sleep(readDelay);
-                    int want = Math.Min(UsbEndpointReader.DefReadBufferSize, size - offset);
-                    ec = endpoint.Read(buffer.AsSpan(), offset, want, 5000, out int n);
-                    if (ec != Error.Success || n <= 0 || n > want)
-                        throw new IOException($"USB payload failed: {ec}, {n}/{want}.");
-                    offset += n;
-                }
+                int delay=ReadDelayMilliseconds;
+                var endpoint=reader??throw new IOException("USB device not connected.");
+                int size=ReadResponseHeader(endpoint,delay);
+                var buffer=new byte[size];
+                ReadResponsePayload(endpoint,buffer,delay);
                 return buffer;
             }
             catch { Disconnect(); throw; }
         }
+    }
+
+    private int ReadBulkIntoUSB(byte[] destination)
+    {
+        // Caller holds the transaction lock. On a short destination the
+        // unread payload cannot be reused as a header, so disconnect.
+        try
+        {
+            int delay=ReadDelayMilliseconds;
+            var endpoint=reader??throw new IOException("USB device not connected.");
+            int size=ReadResponseHeader(endpoint,delay);
+            if(size>destination.Length) throw new IOException("USB response exceeds destination; reconnect required.");
+            ReadResponsePayload(endpoint,destination.AsSpan(0,size),delay);
+            return size;
+        }
+        catch { Disconnect(); throw; }
     }
 
     protected byte[] ReadMulti(ICommandBuilder b, IReadOnlyDictionary<ulong, int> offsetSizes)

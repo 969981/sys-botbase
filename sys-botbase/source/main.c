@@ -1534,6 +1534,14 @@ void usbMainLoop()
         read_buffer_release(&commandBuffer);
         if (getFreezeCount(false) == 0) freeze_thr_state = Idle;
         mutexUnlock(&freezeMutex);
+        if(usbResponseFailed) {
+            usbCommsExit();
+            if(R_FAILED(usbCommsInitialize())) return;
+            usbResponseFailed=false;
+            // Do not accept another command from an incomplete response stream.
+            svcSleepThread((mainLoopSleepTime?mainLoopSleepTime:1)*1e+6L);
+            continue;
+        }
         if (mainLoopSleepTime != 0) {
             uint64_t sleepStart=perf_start(perf_enabled);
             svcSleepThread(mainLoopSleepTime * 1e+6L);

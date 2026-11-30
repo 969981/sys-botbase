@@ -10,6 +10,7 @@
 #include "pointer_read.h"
 #include "metadata_query.h"
 #include "read_buffer.h"
+#include "legacy_usb_response.h"
 #include <signal.h>
 #include "args.h"
 
@@ -335,6 +336,39 @@ static void test_hex_block_profile(void)
         assert(!performance_parse(bad[i],strlen(bad[i]),&p)&&p.hex_block_bytes==2048&&p.sleep_ms==50);
     puts("HEX block profile: 3 sizes, 5 invalid cases and Legacy/Fast defaults passed (host only).");
 }
+typedef struct {
+    size_t calls, short_call;
+    uint8_t bytes[32];
+    size_t used;
+} UsbSendFixture;
+static size_t mock_usb_write(void* context,const void* data,size_t size)
+{
+    UsbSendFixture* f=context;
+    f->calls++;
+    size_t n=f->short_call==f->calls?size-1:size;
+    assert(n<=sizeof(f->bytes)-f->used);
+    memcpy(f->bytes+f->used,data,n);f->used+=n;
+    return n;
+}
+static void test_usb_response(void)
+{
+    uint8_t payload[]={0x00,0x01,0xFE,0xFF};
+    UsbSendFixture f={0};
+    LegacyUsbSendResult v=legacy_usb_send_response(4,payload,mock_usb_write,&f);
+    const uint8_t expected[]={4,0,0,0,0,1,0xFE,0xFF};
+    assert(v.ok&&v.accepted==8&&f.calls==2&&f.used==8&&!memcmp(expected,f.bytes,8));
+    f=(UsbSendFixture){0};v=legacy_usb_send_response(0,NULL,mock_usb_write,&f);
+    assert(v.ok&&v.accepted==4&&f.calls==1&&f.used==4&&!memcmp(f.bytes,"\0\0\0\0",4));
+    f=(UsbSendFixture){.short_call=1};v=legacy_usb_send_response(4,payload,mock_usb_write,&f);
+    assert(!v.ok&&v.accepted==3&&f.calls==1);
+    f=(UsbSendFixture){.short_call=2};v=legacy_usb_send_response(4,payload,mock_usb_write,&f);
+    assert(!v.ok&&v.accepted==7&&f.calls==2);
+    f=(UsbSendFixture){0};v=legacy_usb_send_response((uint64_t)UINT32_MAX+1,payload,mock_usb_write,&f);
+    assert(!v.ok&&!v.accepted&&!f.calls);
+    v=legacy_usb_send_response(4,NULL,mock_usb_write,&f);
+    assert(!v.ok&&!v.accepted&&!f.calls);
+    puts("USB response: exact LE header/payload, empty frame, short header/payload, invalid length and null data passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -343,6 +377,7 @@ int main(void)
     test_performance_profile();
     test_performance_metrics();
     test_hex_block_profile();
+    test_usb_response();
     test_relative_read_ranges();
     test_pointer_read();
     test_metadata_query();

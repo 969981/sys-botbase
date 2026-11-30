@@ -16,6 +16,7 @@ extern u64 keyPressSleepTime;
 extern u64 pollRate;
 extern u32 fingerDiameter;
 extern bool usb;
+extern bool usbResponseFailed;
 extern bool coalesceReads;
 extern unsigned hexOutputBlockBytes;
 extern u8* hdlmem;

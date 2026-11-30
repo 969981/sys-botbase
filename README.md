@@ -110,6 +110,12 @@ The original eleven P1 counters and default DLL snapshot stay compatible. With M
 
 Both default profiles retain 2048 raw bytes per HEX output block. To compare larger blocks on a real device, explicitly set HexBlockBytes=4096 or 8192 in performance.cfg and reboot. Only memory-read HEX output uses this option; small responses stay on the original path, USB is unaffected, and an extra fixed 16KiB BSS scratch region is reserved. No heap allocations or new wire framing. Invalid/duplicate config falls back to Legacy. The option is experimental, not a measured speedup. DevicePerformance --metrics-extended collects all 13 stages before and after the measurement (26 queries). Use only firmware supporting both newer stages, with Metrics=true. --metrics still collects the original 11; without either option no diagnostic commands are sent. Firmware label is supplied by operator; compare separate runs with the same device, workload and network.
 
+### USB response failure isolation and direct destination reads
+
+Legacy four-byte little-endian response header and one payload call remain unchanged. Invalid response sizes, short headers or short payloads mark the USB response stream broken; no payload is sent after a short header, no retries or extra echo frames are issued, and the command loop reinitializes USB before continuing. Host tests cover framing and short writes; device reinitialization requires real hardware verification.
+
+DLL raw Read(byte[]) receives directly into the caller's buffer after validating header size, avoiding the intermediate array and copy. If the destination is too small or I/O fails, disconnect and reconnect before reuse; a failed read may leave partial bytes in the caller's buffer. Existing byte[]-returning APIs still allocate their owned result. Default read pacing, native endpoint chunk size and command framing are unchanged.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

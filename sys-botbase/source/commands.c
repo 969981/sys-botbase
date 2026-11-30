@@ -10,6 +10,7 @@
 #include "performance_metrics.h"
 #include "relative_read.h"
 #include "read_buffer.h"
+#include "legacy_usb_response.h"
 #include "performance_profile.h"
 
 // Boot-only opt-in; default preserves individual SVC observation boundaries.
@@ -838,12 +839,19 @@ void clickSequence(char* seq, u8* token)
     }
 }
 
+// Only the USB dispatcher sends these frames. Once broken, suppress all
+// subsequent responses (including echo) until it resets the transport.
+bool usbResponseFailed=false;
+static size_t usbResponseWrite(void* context,const void* data,size_t size)
+{
+    (void)context;
+    return usbCommsWrite(data,size);
+}
 void sendUsbResponse(USBResponse response)
 {
+    if(usbResponseFailed) return;
     uint64_t start=perf_start(perf_command_active);
-    size_t header=usbCommsWrite((void*)&response, 4);
-    size_t payload=0;
-    if (response.size > 0)
-        payload=usbCommsWrite(response.data, response.size);
-    perf_end(perf_command_active,PERF_USB_TX,start,(uint64_t)header+payload,header!=4||payload!=response.size);
+    LegacyUsbSendResult result=legacy_usb_send_response(response.size,response.data,usbResponseWrite,NULL);
+    perf_end(perf_command_active,PERF_USB_TX,start,result.accepted,!result.ok);
+    if(!result.ok) usbResponseFailed=true;
 }
