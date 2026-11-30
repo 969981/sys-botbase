@@ -66,18 +66,23 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Restore and build
         shell: pwsh
         run: |
+          $sdk = dotnet --version
+          if ($LASTEXITCODE -ne 0 -or $sdk -notmatch '^10\.') { throw "Expected .NET 10 SDK; got $sdk" }
           dotnet --info
           dotnet restore SysBot.Base/SysBot.Base.csproj
           if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
           dotnet build SysBot.Base/SysBot.Base.csproj -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:CopyLocalLockFileAssemblies=true -o dist/dll
           if ($LASTEXITCODE -ne 0) { throw 'DLL build failed' }
-          foreach ($name in @('SysBot.Base.dll', 'NLog.dll', 'LibUsbDotNet.dll', 'SysBot.Base.deps.json')) {
-            $file = Get-Item "dist/dll/$name" -ErrorAction Stop
-            if ($file.Length -eq 0) { throw "Empty output: $name" }
-          }
+          $sdk | Set-Content -Encoding utf8 dist/dll/SDK-VERSION.txt
+          Get-ChildItem dist/dll -File -Recurse | Select-Object FullName,Length | Format-Table -AutoSize
+          python .github/scripts/verify-dll-artifact.py generate dist/dll
+          if ($LASTEXITCODE -ne 0) { throw 'DLL dependency validation failed' }
           $identity = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path 'dist/dll/SysBot.Base.dll').Path)
           if ($identity.Name -ne 'SysBot.Base') { throw 'Unexpected assembly identity' }
           Write-Host $identity.FullName
@@ -93,6 +98,12 @@ jobs:
     needs: [firmware, dll]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
           name: usb-develop-firmware
@@ -106,16 +117,14 @@ jobs:
         run: |
           set -euo pipefail
           (cd bundle/firmware && sha256sum -c SHA256SUMS)
-          test -s bundle/dll/SysBot.Base.dll
-          test -s bundle/dll/NLog.dll
-          test -s bundle/dll/LibUsbDotNet.dll
+          python .github/scripts/verify-dll-artifact.py verify bundle/dll
           printf 'repository=%s\ncommit=%s\nref=%s\nrun_id=%s\nrun_attempt=%s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > bundle/BUILDINFO.txt
           (cd bundle && find firmware dll -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum BUILDINFO.txt >> SHA256SUMS && sha256sum -c SHA256SUMS)
           {
             echo '### Firmware + DLL build'
             echo "- Commit: $GITHUB_SHA"
             echo '- Wi-Fi and USB ZIPs verified'
-            echo '- SysBot.Base.dll and dependency files present'
+            echo '- SysBot.Base.dll, NuGet runtime dependencies and DLL manifest verified'
             echo '- This verifies builds and packaging, not physical-device compatibility.'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
