@@ -342,6 +342,7 @@ int argmain(int argc, char** argv)
         u64 offset = parseStringToInt(argv[1]);
         u64 size = 0;
         u8* data = parseStringToByteBuffer(argv[2], &size);
+        if (!data) return 0;
         poke(meta.heap_base + offset, size, data);
         free(data);
     }
@@ -354,6 +355,7 @@ int argmain(int argc, char** argv)
         u64 offset = parseStringToInt(argv[1]);
         u64 size = 0;
         u8* data = parseStringToByteBuffer(argv[2], &size);
+        if (!data) return 0;
         poke(offset, size, data);
         free(data);
     }
@@ -373,6 +375,7 @@ int argmain(int argc, char** argv)
         u64 offset = parseStringToInt(argv[1]);
         u64 size = 0;
         u8* data = parseStringToByteBuffer(argv[2], &size);
+        if (!data) return 0;
         poke(meta.main_nso_base + offset, size, data);
         free(data);
     }
@@ -912,6 +915,7 @@ pointer_batch_fail:
 
         u64 size;
         u8* data = parseStringToByteBuffer(argv[1], &size);
+        if (!data) return 0;
         poke(solved, size, data);
         free(data);
     }
@@ -933,6 +937,7 @@ pointer_batch_fail:
         u64 offset = parseStringToInt(argv[1]);
         u64 size = 0;
         u8* data = parseStringToByteBuffer(argv[2], &size);
+        if (!data) return 0;
         addToFreezeMap(offset, data, size, meta.titleID);
     }
 

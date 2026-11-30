@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include <switch.h>
 #include "util.h"
+#include "legacy_hex_decode.h"
 
 // taken from sys-httpd (thanks jolan!)
 static const HidsysNotificationLedPattern breathingpattern = {
@@ -96,54 +97,13 @@ s64 parseStringToSignedLong(char* arg) {
     return ret;
 }
 
-u8* parseStringToByteBuffer(char* arg, u64* size)
+u8* parseStringToByteBuffer(char* arg,u64* size)
 {
-    char toTranslate[3] = { 0 };
-    int length = strlen(arg);
-    bool isHex = false;
-
-    if (length > 2) {
-        if (arg[1] == 'x') {
-            isHex = true;
-            length -= 2;
-            arg = &arg[2]; //cut off 0x
-        }
-    }
-
-    bool isFirst = true;
-    bool isOdd = (length % 2 == 1);
-    u64 bufferSize = length / 2;
-    if (isOdd) bufferSize++;
-    u8* buffer = malloc(bufferSize);
-
-
-
-    u64 i;
-    for (i = 0; i < bufferSize; i++) {
-        if (isOdd) {
-            if (isFirst) {
-                toTranslate[0] = '0';
-                toTranslate[1] = arg[i];
-            }
-            else {
-                toTranslate[0] = arg[(2 * i) - 1];
-                toTranslate[1] = arg[(2 * i)];
-            }
-        }
-        else {
-            toTranslate[0] = arg[i * 2];
-            toTranslate[1] = arg[(i * 2) + 1];
-        }
-        isFirst = false;
-        if (isHex) {
-            buffer[i] = strtoul(toTranslate, NULL, 16);
-        }
-        else {
-            buffer[i] = strtoul(toTranslate, NULL, 10);
-        }
-    }
-    *size = bufferSize;
-    return buffer;
+    if(!size) return NULL;
+    size_t count=0;
+    u8* data=legacy_decode_argument(arg,&count);
+    *size=(u64)count;
+    return data;
 }
 
 HidNpadButton parseStringToButton(char* arg)

@@ -94,6 +94,10 @@ Optional `CoalesceReads=true` in performance.cfg (reboot required) merges consec
 
 The parser keeps a private command copy using a local 1024-byte buffer (including NUL) and a local vector of 16 argument pointers. Larger inputs/vectors use independent heap fallback. The original 4096 argument limit, delimiters, callback lifetime, empty command handling and unchanged echo input remain. USB receive also uses a local 1024-byte buffer for declared payload plus NUL; larger frames use heap fallback. No retained USB receive buffer, no wire framing changes, no claims about allocations internal to libnx. This eliminates explicit receive/parser/response allocations for typical small read commands in the application path, not every allocation in the firmware or OS.
 
+### Legacy write parameter decoding
+
+The scalar HEX/decimal decoder converts valid digit pairs directly instead of calling `strtoul` for every byte. Odd-length input still pads the first digit with zero; malformed pairs use the original `strtoul` behavior, including the historical lowercase-x prefix rule. Output ownership stays heap-based because freeze entries retain the decoded data. Failed allocation now returns NULL with size zero and the five command callers skip the write/freeze operation. No new write command or reply. Host tests compare all non-NUL byte pairs in both bases, odd digits and representative legacy arguments, and benchmark decode only. Physical-device timing and SIMD implementation are not yet established.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.
