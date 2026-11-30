@@ -4,6 +4,7 @@
 #include <string.h>
 #include "legacy_frame.h"
 #include "legacy_socket.h"
+#include "performance_profile.h"
 #include <signal.h>
 #include "args.h"
 
@@ -91,11 +92,48 @@ static void test_async_reply_owner(void)
     close(a[1]); close(b[0]); close(b[1]);
     puts("Async completion owner and disconnected descriptor reuse passed (host only).");
 }
+static void test_performance_profile(void)
+{
+    PerformanceProfile p=performance_legacy();
+    assert(p.sleep_ms==50 && !p.tcp_no_delay);
+    const char* valid[]={
+        "[Performance]\nMode=Legacy\n",
+        "[Performance]\r\nMode=Fast\r\n",
+        "# comment\n MainLoopSleepTime = 7\n TcpNoDelay = FALSE\n Mode = fast\n",
+        "Mode=Legacy\nMainLoopSleepTime=0\nTcpNoDelay=true\n"
+    };
+    const unsigned waits[]={50,0,7,0};
+    const bool nd[]={false,true,false,true};
+    for(size_t i=0;i<sizeof(valid)/sizeof(valid[0]);++i) {
+        assert(performance_parse(valid[i],strlen(valid[i]),&p));
+        assert(p.sleep_ms==waits[i] && p.tcp_no_delay==nd[i]);
+    }
+    const char* invalid[]={"","Mode=Unknown","Mode=Fast\nMode=Legacy","Mode=Fast\nMainLoopSleepTime=-1","Mode=Fast\nMainLoopSleepTime=1001","Mode=Fast\nTcpNoDelay=maybe","Mode=Fast\nUnknown=1","TcpNoDelay=true","[Other]\nMode=Fast","Mode=Fast\nTcpNoDelay=true\nTcpNoDelay=false","Mode=Fast\nMainLoopSleepTime=99999999999999"};
+    for(size_t i=0;i<sizeof(invalid)/sizeof(invalid[0]);++i) {
+        p=performance_fast();
+        assert(!performance_parse(invalid[i],strlen(invalid[i]),&p));
+        assert(p.sleep_ms==50 && !p.tcp_no_delay);
+    }
+    const char nul[]="Mode=Fast\0bad";
+    assert(!performance_parse(nul,sizeof(nul)-1,&p));
+    char huge[PERFORMANCE_CONFIG_MAX+1]; memset(huge,'x',sizeof huge);
+    assert(!performance_parse(huge,sizeof huge,&p));
+    int fd=socket(AF_INET,SOCK_STREAM,0);
+    assert(fd>=0);
+    int value=0; socklen_t n=sizeof value;
+    assert(performance_apply_tcp(fd,false)==0);
+    assert(getsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&value,&n)==0 && value==0);
+    assert(performance_apply_tcp(fd,true)==0);
+    assert(getsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&value,&n)==0 && value!=0);
+    close(fd);
+    puts("Performance profiles: 4 valid, 13 invalid, Legacy fallback and TCP_NODELAY passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
     test_socket_lifecycle();
     test_async_reply_owner();
+    test_performance_profile();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);

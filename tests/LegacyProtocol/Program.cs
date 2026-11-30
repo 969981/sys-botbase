@@ -151,6 +151,10 @@ timer.Stop();
 Console.WriteLine($"Host HEX decode 32 MiB: scalar {scalarMs:F3} ms, runtime {timer.Elapsed.TotalMilliseconds:F3} ms; SSSE3={Ssse3.IsSupported}, ARM64={AdvSimd.Arm64.IsSupported}.");
 var usbPolicy=new SwitchUSBAsync(1);
 Check(usbPolicy.ReadDelayMilliseconds==1,"USB legacy delay changed");
+usbPolicy.ApplyPerformanceProfile(PerformanceProfile.Fast);
+Check(usbPolicy.ReadDelayMilliseconds==0 && usbPolicy.MaximumTransferSize==448 && usbPolicy.BaseDelay==1,"USB Fast profile changed write policy");
+usbPolicy.ApplyPerformanceProfile(PerformanceProfile.Legacy);
+Check(usbPolicy.ReadDelayMilliseconds==1,"USB Legacy reset failed");
 usbPolicy.ReadDelayMilliseconds=0;
 Check(usbPolicy.ReadDelayMilliseconds==0 && usbPolicy.BaseDelay==1,"USB read setting changed write delay");
 try { usbPolicy.ReadDelayMilliseconds=-1; throw new Exception("Invalid delay accepted"); }
@@ -249,6 +253,17 @@ try
     }
     await Measure("legacy",448,448);
     await Measure("legacy",32768,448);
+    client.ApplyPerformanceProfile(PerformanceProfile.Fast);
+    Check(client.TcpNoDelay && client.ReadInterChunkDelayMilliseconds==0 && client.ReadTransferSizeOverride is null,"Fast default must not assume large-read support");
+    await Measure("fast-profile-safe-chunk",32768,448);
+    client.ApplyPerformanceProfile(PerformanceProfile.Fast,verifiedLargeReads:true);
+    Check(client.ReadTransferSizeOverride==32768 && client.MaximumTransferSize==448 && client.BaseDelay==64 && client.DelayFactor==256,"Fast profile changed write defaults");
+    await Measure("fast-profile-verified-large",32768,32768);
+    client.ApplyPerformanceProfile(PerformanceProfile.Legacy);
+    Check(!client.TcpNoDelay && client.ReadTransferSizeOverride is null && client.ReadInterChunkDelayMilliseconds is null,"Legacy restore failed");
+    try { client.ApplyPerformanceProfile((PerformanceProfile)999); throw new Exception("Invalid profile accepted"); }
+    catch(ArgumentOutOfRangeException) { Check(!client.TcpNoDelay,"Invalid profile changed settings"); }
+    Console.WriteLine("Async Fast/Legacy profile and explicit large-read opt-in passed.");
     foreach(int chunk in new[]{4096,8192,16384,32768,65536,131072,262144,1048576})
     {
         client.ReadTransferSizeOverride=chunk;
@@ -366,6 +381,11 @@ synchronous.Connect();
 try
 {
     Check(synchronous.MaximumTransferSize==448 && synchronous.ReadDelayMilliseconds is null,"Sync legacy default changed");
+    synchronous.ApplyPerformanceProfile(PerformanceProfile.Fast,verifiedLargeReads:true);
+    Check(synchronous.TcpNoDelay && synchronous.ReadTransferSizeOverride==32768 && synchronous.ReadDelayMilliseconds==0 && synchronous.MaximumTransferSize==448,"Sync Fast profile changed write defaults");
+    Check(synchronous.ReadBytesAbsolute(0x1000,4096).SequenceEqual(Expected(0x1000,4096)),"Sync Fast profile large read failed");
+    synchronous.ApplyPerformanceProfile(PerformanceProfile.Legacy);
+    Check(!synchronous.TcpNoDelay && synchronous.ReadTransferSizeOverride is null && synchronous.ReadDelayMilliseconds is null,"Sync Legacy restore failed");
     synchronous.ReadDelayMilliseconds=0;
     Check(synchronous.ReadBytesAbsolute(0x1000,4096).SequenceEqual(Expected(0x1000,4096)),"Sync fragmented read mismatch");
     try { synchronous.ReadBytesAbsolute(0xBAD1,8); throw new Exception("Sync short response accepted"); }

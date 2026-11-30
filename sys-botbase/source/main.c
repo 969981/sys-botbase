@@ -13,6 +13,7 @@
 #include "args.h"
 #include "legacy_frame.h"
 #include "legacy_socket.h"
+#include "performance_profile.h"
 #include "util.h"
 #include "freeze.h"
 #include <poll.h>
@@ -162,6 +163,7 @@ void __appExit(void)
 }
 
 u64 mainLoopSleepTime = 50;
+static bool firmwareTcpNoDelay = false;
 u64 freezeRate = 3;
 bool debugResultCodes = false;
 bool echoCommands = false;
@@ -1405,6 +1407,7 @@ void wifiMainLoop()
                     socklen_t length = sizeof client;
                     int newfd = accept(listenfd, (struct sockaddr*)&client, &length);
                     if (newfd >= 0) {
+                        (void)performance_apply_tcp(newfd, firmwareTcpNoDelay);
                         ClientInput* input = calloc(1, sizeof(*input));
                         if (!input || !add_to_pfds(&pfds, newfd, &fd_count, &fd_size)) {
                             free(input);
@@ -1465,7 +1468,7 @@ void wifiMainLoop()
         }
         if (getFreezeCount(false) == 0) freeze_thr_state = Idle;
         mutexUnlock(&freezeMutex);
-        svcSleepThread(mainLoopSleepTime * 1e+6L);
+        if (mainLoopSleepTime != 0) svcSleepThread(mainLoopSleepTime * 1e+6L);
     }
     while (clients) dropClient(&clients, clients->fd);
     close(listenfd);
@@ -1485,7 +1488,8 @@ void usbMainLoop()
                 usbCommsExit();
                 if (R_FAILED(usbCommsInitialize())) return;
             }
-            svcSleepThread(mainLoopSleepTime * 1e+6L);
+            // Keep a small idle/error backoff even in Fast mode.
+            svcSleepThread((mainLoopSleepTime ? mainLoopSleepTime : 1) * 1e+6L);
             continue;
         }
 
@@ -1519,7 +1523,7 @@ void usbMainLoop()
         free(line);
         if (getFreezeCount(false) == 0) freeze_thr_state = Idle;
         mutexUnlock(&freezeMutex);
-        svcSleepThread(mainLoopSleepTime * 1e+6L);
+        if (mainLoopSleepTime != 0) svcSleepThread(mainLoopSleepTime * 1e+6L);
     }
 }
 
@@ -1708,10 +1712,25 @@ bool isUSB()
     return true;
 }
 
+static void loadPerformanceProfile(void)
+{
+    PerformanceProfile profile = performance_legacy();
+    FILE* config = fopen("sdmc:/atmosphere/contents/430000000000000B/performance.cfg", "rb");
+    if (config) {
+        char bytes[PERFORMANCE_CONFIG_MAX+1];
+        size_t count = fread(bytes, 1, sizeof(bytes), config);
+        if (!ferror(config)) (void)performance_parse(bytes, count, &profile);
+        fclose(config);
+    }
+    mainLoopSleepTime = profile.sleep_ms;
+    firmwareTcpNoDelay = profile.tcp_no_delay;
+}
+
 bool handle_connection()
 {
     Result rc;
     usb = isUSB();
+    loadPerformanceProfile();
     if (usb)
         rc = usbCommsInitialize();
     else rc = socketInitializeDefault();

@@ -20,6 +20,19 @@ public sealed class SwitchSocketSync(IWirelessConnectionConfig cfg) : SwitchSock
 
     // Null preserves the original per-response pacing.
     private int? _readDelayMilliseconds;
+    private int? _readTransferSizeOverride;
+
+    /// <summary>Optional read-only chunk size. Null retains MaximumTransferSize; writes are unchanged.</summary>
+    public int? ReadTransferSizeOverride
+    {
+        get => _readTransferSizeOverride;
+        set
+        {
+            if (value is < 1 or > 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(value));
+            _readTransferSizeOverride = value;
+        }
+    }
+
     public int? ReadDelayMilliseconds
     {
         get => _readDelayMilliseconds;
@@ -124,7 +137,7 @@ public sealed class SwitchSocketSync(IWirelessConnectionConfig cfg) : SwitchSock
     private byte[] Read(ICommandBuilder b, ulong offset, int length)
     {
         if (length < 0) throw new ArgumentOutOfRangeException(nameof(length));
-        int chunk = MaximumTransferSize;
+        int chunk = ReadTransferSizeOverride ?? MaximumTransferSize;
         if (chunk <= 0) throw new InvalidOperationException("Invalid read chunk size.");
         var result = new byte[length];
         lock (_transaction)

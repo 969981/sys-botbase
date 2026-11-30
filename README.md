@@ -21,7 +21,7 @@ This project was created for the purpose of development for bot automation. The 
 
 ## Installation
 1. Download [latest release](https://github.com/Koi-3088/usb-botbase/releases/latest) and extract into your Nintendo Switch SD card.
-2. Open the `config.cfg` located in `atmosphere/contents/43000000000B` using your favorite text editor.
+2. Open the `config.cfg` located in `atmosphere/contents/430000000000000B` using your favorite text editor.
 3. Change text to `wifi` if you want to connect wirelessly using sockets, or `usb` if you want to connect using a USB cable. Defaults to `usb`.
 4. Restart your Switch.
 5. Follow [SysBot's usb-botbase setup guide](https://github.com/kwsch/SysBot.NET/wiki/Configuring-a-new-USB-Connection).
@@ -29,6 +29,38 @@ This project was created for the purpose of development for bot automation. The 
 When installed correctly, usb-botbase will make your docked joy-con's home button glow on switch bootup. If this does not happen, usb-botbase is not installed correctly.
 
 ![](joycon-glow.gif)
+
+## usb-develop performance profiles (experimental)
+
+Use the versioned [usb-develop prereleases](https://github.com/969981/sys-botbase/releases), not the upstream latest release. Install **one** firmware ZIP and reboot.
+
+- `usb-develop-wifi.zip` / `usb-develop-usb.zip`: Legacy aliases.
+- `usb-develop-wifi-legacy.zip` / `usb-develop-usb-legacy.zip`: original 50 ms main-loop wait.
+- `usb-develop-wifi-fast.zip` / `usb-develop-usb-fast.zip`: zero successful-loop wait; Wi-Fi requests TCP_NODELAY, USB keeps a 1 ms idle/error backoff when zero is configured.
+
+All packages contain identical NSP bytes. `config.cfg` remains exactly `wifi` or `usb`. An independent `performance.cfg` under `atmosphere/contents/430000000000000B/` is loaded at boot:
+
+```ini
+[Performance]
+Mode=Fast
+# Optional overrides:
+# MainLoopSleepTime=0
+# TcpNoDelay=true
+```
+
+Missing or malformed performance configuration falls back to Legacy. Legacy packages explicitly overwrite performance.cfg to prevent stale Fast settings. TCP_NODELAY is best effort on firmware; runtime `configure mainLoopSleepTime` remains supported. No new protocol, negotiation, or port. Old DLLs need no configuration API, but can still change firmware pacing via existing commands.
+
+For the enhanced DLL only, configure while idle:
+
+```csharp
+socket.ApplyPerformanceProfile(PerformanceProfile.Fast);
+// For verified large-read-capable Wi-Fi firmware ONLY:
+socket.ApplyPerformanceProfile(PerformanceProfile.Fast, verifiedLargeReads: true);
+// Revert profile-managed settings:
+socket.ApplyPerformanceProfile(PerformanceProfile.Legacy);
+```
+
+The async and sync Wi-Fi extensions enable local TCP_NODELAY and remove artificial read pacing; default chunk limit is unchanged unless explicitly opted into 32 KiB reads. USB extension accepts the profile alone and sets read pacing to 0/1 ms. Neither changes write chunk limits, write pacing, nor sends configuration commands to the console. Firmware and DLL profiles are independent. Standard and ACNH Legacy DLLs remain separate choices. Fast is experimental until real Switch TCP/USB testing; host CI is not device certification.
 
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!

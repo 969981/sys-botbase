@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           make -j2
           test -s sys-botbase/sys-botbase.nsp
-      - name: Package and verify both installation modes
+      - name: Package and verify both transport modes and performance profiles
         shell: bash
         run: |
           set -euo pipefail
@@ -42,11 +42,22 @@ jobs:
           cp sys-botbase/sys-botbase.nsp dist/firmware/usb-botbase.nsp
           for mode in wifi usb; do
             printf '%s\n' "$mode" > "stage/$module/config.cfg"
-            archive="usb-botbase-$mode.zip"
-            (cd stage && zip -q -r "../dist/firmware/$archive" atmosphere)
-            unzip -tq "dist/firmware/$archive"
-            unzip -p "dist/firmware/$archive" "$module/config.cfg" | cmp - <(printf '%s\n' "$mode")
-            unzip -p "dist/firmware/$archive" "$module/exefs.nsp" | cmp - dist/firmware/usb-botbase.nsp
+            for profile in legacy fast; do
+              case "$profile" in
+                legacy) name=Legacy ;;
+                fast) name=Fast ;;
+              esac
+              printf '[Performance]\nMode=%s\n' "$name" > "stage/$module/performance.cfg"
+              archive="usb-botbase-$mode-$profile.zip"
+              (cd stage && zip -q -r "../dist/firmware/$archive" atmosphere)
+              unzip -tq "dist/firmware/$archive"
+              unzip -p "dist/firmware/$archive" "$module/config.cfg" | cmp - <(printf '%s\n' "$mode")
+              unzip -p "dist/firmware/$archive" "$module/performance.cfg" | cmp - <(printf '[Performance]\nMode=%s\n' "$name")
+              unzip -p "dist/firmware/$archive" "$module/exefs.nsp" | cmp - dist/firmware/usb-botbase.nsp
+            done
+            # Existing asset names remain Legacy aliases, including explicit profile reset.
+            cp "dist/firmware/usb-botbase-$mode-legacy.zip" "dist/firmware/usb-botbase-$mode.zip"
+            cmp "dist/firmware/usb-botbase-$mode-legacy.zip" "dist/firmware/usb-botbase-$mode.zip"
           done
           (cd dist/firmware && sha256sum *.nsp *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
@@ -277,7 +288,7 @@ jobs:
           {
             echo '### Firmware + DLL build'
             echo "- Commit: $GITHUB_SHA"
-            echo '- Wi-Fi and USB ZIPs verified'
+            echo '- Wi-Fi / USB Legacy and Fast ZIPs, including Legacy aliases, verified'
             echo '- SysBot.Base.dll, NuGet runtime dependencies and DLL manifest verified'
             echo '- This verifies builds and packaging, not physical-device compatibility.'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -311,6 +322,12 @@ jobs:
           cp bundle/firmware/usb-botbase.nsp release/usb-develop-firmware.nsp
           cp bundle/firmware/usb-botbase-wifi.zip release/usb-develop-wifi.zip
           cp bundle/firmware/usb-botbase-usb.zip release/usb-develop-usb.zip
+          for mode in wifi usb; do
+            for profile in legacy fast; do
+              cp "bundle/firmware/usb-botbase-$mode-$profile.zip" "release/usb-develop-$mode-$profile.zip"
+            done
+            cmp "release/usb-develop-$mode.zip" "release/usb-develop-$mode-legacy.zip"
+          done
           cp bundle/BUILDINFO.txt release/BUILDINFO.txt
           (cd bundle/dll && zip -q -r ../../release/usb-develop-dll.zip .)
           (cd bundle/acnh-dll && zip -q -r ../../release/usb-develop-acnh-dll.zip .)
@@ -330,7 +347,10 @@ jobs:
           Automated development build of **usb-develop** (not the upstream usb release).
           - Commit: $GITHUB_SHA
           - Build: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-          - Firmware: ARM64, Wi-Fi and USB installation ZIPs contain the same NSP.
+          - Firmware: ARM64, all Wi-Fi/USB Legacy/Fast ZIPs contain the same NSP.
+          - Existing wifi.zip and usb.zip are Legacy aliases. Fast is opt-in and experimental; no protocol or port change.
+          - Fast removes active main-loop waits and requests TCP_NODELAY on accepted Wi-Fi sockets. USB idle/error backoff remains.
+          - Large reads and DLL Fast settings are independent opt-ins; no firmware capability negotiation or physical-device certification.
           - Standard DLL: SysBot.Base (.NET 10) and resolved runtime dependencies.
           - ACNH Legacy DLL: separate ZIP with screenshot APIs and legacy delegate logging. Choose one DLL variant; do not mix their files.
           - Combined ZIP includes firmware, DLL, build provenance and checksums.
