@@ -16,6 +16,64 @@ static void Check(bool value, string message)
 static byte[] Expected(ulong address, int length)
     => Enumerable.Range(0, length).Select(i => (byte)((address + (ulong)i) % 251)).ToArray();
 
+if(Environment.GetEnvironmentVariable("EXPECT_SCALAR_HEX")=="1")
+    Check(!Ssse3.IsSupported && !AdvSimd.Arm64.IsSupported,"Hardware intrinsics were not disabled");
+
+// Isolate the allocation cost of the old intermediate decoded arrays versus
+// the new direct-destination algorithm. Both use the same runtime decoder.
+// This is not the full socket/async allocation count.
+static byte[] DecodeSegments(byte[] hex, int size, int chunk, bool direct)
+{
+    var result=new byte[size];
+    for(int offset=0;offset<size;)
+    {
+        int n=Math.Min(chunk,size-offset);
+        var input=hex.AsSpan(offset*2,n*2);
+        if(direct)
+        {
+            var status=Convert.FromHexString(input,result.AsSpan(offset,n),out int consumed,out int written);
+            Check(status==OperationStatus.Done && consumed==2*n && written==n,"Direct segment decode failed");
+        }
+        else
+        {
+            var temp=new byte[n];
+            var status=Convert.FromHexString(input,temp,out int consumed,out int written);
+            Check(status==OperationStatus.Done && consumed==2*n && written==n,"Intermediate segment decode failed");
+            temp.CopyTo(result,offset);
+        }
+        offset+=n;
+    }
+    return result;
+}
+var allocationRows=new List<object>();
+foreach(int size in new[]{4096,32768,131072,1048576})
+{
+    const int chunk=448, repetitions=16;
+    var data=Expected(0,size);
+    var hex=Encoding.ASCII.GetBytes(Convert.ToHexString(data));
+    Check(DecodeSegments(hex,size,chunk,false).SequenceEqual(data),"Old allocation fixture differs");
+    Check(DecodeSegments(hex,size,chunk,true).SequenceEqual(data),"Direct allocation fixture differs");
+    (long bytes,double ms) Measure(bool direct)
+    {
+        var watch=new Stopwatch();
+        long start=GC.GetAllocatedBytesForCurrentThread();
+        watch.Start();
+        for(int i=0;i<repetitions;i++) GC.KeepAlive(DecodeSegments(hex,size,chunk,direct));
+        watch.Stop();
+        return (GC.GetAllocatedBytesForCurrentThread()-start,watch.Elapsed.TotalMilliseconds);
+    }
+    var before=Measure(false); var after=Measure(true);
+    Check(before.bytes-after.bytes>= (long)size*repetitions,"Expected intermediate allocation reduction absent");
+    allocationRows.Add(new{size,chunk,repetitions,oldBytes=before.bytes,newBytes=after.bytes,oldMs=before.ms,newMs=after.ms});
+    Console.WriteLine($"Segment allocation fixture {size} bytes x {repetitions}: old {before.bytes} B, direct {after.bytes} B; {before.ms:F3} / {after.ms:F3} ms.");
+}
+if(args.Length==1)
+{
+    string file=Path.GetFullPath(args[0]);
+    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+    File.WriteAllText(file+".allocations.json",JsonSerializer.Serialize(new{scope="isolated decode algorithm; excludes socket and async state allocations",ssse3=Ssse3.IsSupported,arm64=AdvSimd.Arm64.IsSupported,results=allocationRows},new JsonSerializerOptions{WriteIndented=true}));
+}
+
 // Same .NET UTF-8 HEX primitive as the optimized TCP decoder.
 foreach (int n in new[]{0,1,8,15,16,17,344,448,4096,32768,1048576})
 {

@@ -3,7 +3,9 @@
   <ItemGroup>
     <Reference Include="SysBot.Base"><HintPath>$(LegacyDll)</HintPath><Private>true</Private></Reference>
     <PackageReference Include="SixLabors.ImageSharp" Version="2.1.12" />
-    <PackageReference Include="NLog" Version="6.1.4" />
-    <PackageReference Include="LibUsbDotNet" Version="3.0.224" />
+    <PackageReference Include="NLog" Version="4.7.6" Condition="'$(OldConsumer)' == 'true'" />
+    <PackageReference Include="NLog" Version="6.1.4" Condition="'$(OldConsumer)' != 'true'" />
+    <PackageReference Include="LibUsbDotNet" Version="2.2.75" Condition="'$(OldConsumer)' == 'true'" />
+    <PackageReference Include="LibUsbDotNet" Version="3.0.224" Condition="'$(OldConsumer)' != 'true'" />
   </ItemGroup>
 </Project>

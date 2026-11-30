@@ -158,6 +158,14 @@ jobs:
         run: |
           set -euo pipefail
           dotnet run --project tests/LegacyProtocol/LegacyProtocol.csproj -c Release -- reports/tcp-loopback.json
+      - name: DLL scalar fallback regression (hardware intrinsics disabled)
+        shell: bash
+        env:
+          DOTNET_EnableHWIntrinsic: '0'
+          EXPECT_SCALAR_HEX: '1'
+        run: |
+          set -euo pipefail
+          dotnet run --project tests/LegacyProtocol/LegacyProtocol.csproj -c Release --no-build -- reports/tcp-scalar-loopback.json | tee reports/tcp-scalar.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -48,8 +48,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p consumer-reports
-          dotnet build tests/AcnhBinarySmoke/AcnhBinarySmoke.csproj -c Release -p:LegacyDll="$GITHUB_WORKSPACE/consumer/deps/SysBot.Base.dll" -o "$RUNNER_TEMP/old-smoke"
-          dotnet build tests/AcnhBinarySmoke/AcnhBinarySmoke.csproj -c Release -p:LegacyDll="$RUNNER_TEMP/candidate/SysBot.Base.dll" -o "$RUNNER_TEMP/new-smoke"
+          mkdir -p "$RUNNER_TEMP/old-smoke-src" "$RUNNER_TEMP/new-smoke-src"
+          cp tests/AcnhBinarySmoke/* "$RUNNER_TEMP/old-smoke-src/"
+          cp tests/AcnhBinarySmoke/* "$RUNNER_TEMP/new-smoke-src/"
+          dotnet build "$RUNNER_TEMP/old-smoke-src/AcnhBinarySmoke.csproj" -c Release -p:OldConsumer=true -p:LegacyDll="$GITHUB_WORKSPACE/consumer/deps/SysBot.Base.dll" -o "$RUNNER_TEMP/old-smoke"
+          dotnet build "$RUNNER_TEMP/new-smoke-src/AcnhBinarySmoke.csproj" -c Release -p:LegacyDll="$RUNNER_TEMP/candidate/SysBot.Base.dll" -o "$RUNNER_TEMP/new-smoke"
+          cmp consumer/deps/SysBot.Base.dll "$RUNNER_TEMP/old-smoke/SysBot.Base.dll"
+          cmp "$RUNNER_TEMP/candidate/SysBot.Base.dll" "$RUNNER_TEMP/new-smoke/SysBot.Base.dll"
           dotnet "$RUNNER_TEMP/old-smoke/AcnhBinarySmoke.dll" | tee consumer-reports/old-abi-smoke.txt
           cp "$RUNNER_TEMP/old-smoke/AcnhBinarySmoke.dll" "$RUNNER_TEMP/new-smoke/AcnhBinarySmoke.dll"
           dotnet "$RUNNER_TEMP/new-smoke/AcnhBinarySmoke.dll" | tee consumer-reports/replacement-abi-smoke.txt
