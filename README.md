@@ -98,6 +98,10 @@ The parser keeps a private command copy using a local 1024-byte buffer (includin
 
 The scalar HEX/decimal decoder converts valid digit pairs directly instead of calling `strtoul` for every byte. Odd-length input still pads the first digit with zero; malformed pairs use the original `strtoul` behavior, including the historical lowercase-x prefix rule. Output ownership stays heap-based because freeze entries retain the decoded data. Failed allocation now returns NULL with size zero and the five command callers skip the write/freeze operation. No new write command or reply. Host tests compare all non-NUL byte pairs in both bases, odd digits and representative legacy arguments, and benchmark decode only. Physical-device timing and SIMD implementation are not yet established.
 
+### ARM64 HEX SIMD
+
+AArch64 builds with NEON enabled use 16-byte table lookup/interleaved uppercase HEX encoding and 32-character validated HEX decode. All invalid vector blocks fall back to the permissive scalar decoder without writing partial SIMD results; odd digits, tails and decimal input preserve legacy behavior. Non-ARM64 builds use scalar automatically; define LEGACY_HEX_FORCE_SCALAR for diagnostic builds. No new protocol or persistent buffers. ARM64 Linux QEMU tests verify selected NEON and forced scalar paths, not physical Switch speed; firmware build is a separate ARM64 target.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

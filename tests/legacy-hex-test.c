@@ -78,12 +78,61 @@ static void compare_decode(void)
     assert(!legacy_decode_argument("0x12",NULL));
     puts("HEX decode equivalence: 130050 byte pairs, 510 odd digits, 18 legacy arguments and null guards passed.");
 }
+static void compare_vector_boundaries(void)
+{
+    // Exact allocations plus deliberate byte offsets and output canaries.
+    // Exercise all vector/tail sizes, mixed case, and invalid byte in every lane.
+    const char digits[]="0123456789aBcDeF";
+    for(size_t n=0;n<=129;n++) {
+        uint8_t* data=malloc(n+1);
+        char* encoded=malloc(2*n+3);
+        char* scalar=malloc(2*n+1);
+        uint8_t* decoded=malloc(n+2);
+        assert(data&&encoded&&scalar&&decoded);
+        for(size_t i=0;i<n;i++)data[i+1]=(uint8_t)(n*17+i*29);
+        memset(encoded,0x5A,2*n+3);
+        legacy_hex_encode(data+1,n,encoded+1);
+        legacy_hex_encode_scalar(data+1,n,scalar);
+        assert(!memcmp(encoded+1,scalar,2*n)&&encoded[0]==0x5A&&encoded[2*n+1]==0x5A);
+        for(size_t i=0;i<n;i++) {
+            encoded[1+2*i]=digits[data[i+1]>>4];
+            encoded[2+2*i]=digits[data[i+1]&15];
+        }
+        memset(decoded,0x5A,n+2);
+        legacy_decode_bytes(encoded+1,2*n,true,decoded+1);
+        assert(!memcmp(data+1,decoded+1,n)&&decoded[0]==0x5A&&decoded[n+1]==0x5A);
+        if(n) {
+            reference_decode(encoded+1,2*n-1,true,data+1);
+            legacy_decode_bytes(encoded+1,2*n-1,true,decoded+1);
+            assert(!memcmp(data+1,decoded+1,n));
+        }
+        free(data);free(encoded);free(scalar);free(decoded);
+    }
+    for(unsigned lane=0;lane<32;lane++) {
+        for(unsigned c=0;c<256;c++) {
+            char input[64];memset(input,'A',sizeof input);input[lane]=(char)c;
+            uint8_t ref[32],actual[32];
+            reference_decode(input,sizeof input,true,ref);
+            legacy_decode_bytes(input,sizeof input,true,actual);
+            assert(!memcmp(ref,actual,sizeof ref));
+#if LEGACY_HEX_HAS_NEON
+            uint8_t block[16];memset(block,0x5A,sizeof block);
+            bool valid=legacy_digit((unsigned char)c,true)>=0;
+            assert(legacy_neon_decode16(input,block)==valid);
+            if(valid)assert(!memcmp(block,ref,16));
+            else for(size_t i=0;i<16;i++)assert(block[i]==0x5A);
+#endif
+        }
+    }
+    printf("HEX vector boundaries: 130 lengths, 8192 lane cases, unaligned buffers and canaries passed; NEON=%d.\n",LEGACY_HEX_HAS_NEON);
+}
+
 static void benchmark_decode(void)
 {
     const size_t n=1024*1024;
     const char digits[]="0123456789aBcDeF";
-    char* input=malloc(n*2);uint8_t* old=malloc(n),*fast=malloc(n);
-    assert(input&&old&&fast);
+    char* input=malloc(n*2);uint8_t* old=malloc(n),*fast=malloc(n),*scalar=malloc(n);
+    assert(input&&old&&fast&&scalar);
     for(size_t i=0;i<n;i++) {
         input[2*i]=digits[(i>>4)&15];input[2*i+1]=digits[i&15];
     }
@@ -95,17 +144,27 @@ static void benchmark_decode(void)
     double a=seconds()-begin;
     begin=seconds();
     for(int repeat=0;repeat<8;repeat++) {
+        legacy_decode_bytes_scalar(input,n*2,true,scalar);
+        assert(scalar[(size_t)repeat*12345]==(uint8_t)((size_t)repeat*12345));
+    }
+    double scalar_time=seconds()-begin;
+    begin=seconds();
+    for(int repeat=0;repeat<8;repeat++) {
         legacy_decode_bytes(input,n*2,true,fast);
         assert(fast[(size_t)repeat*12345]==(uint8_t)((size_t)repeat*12345));
     }
     double b=seconds()-begin;
-    assert(!memcmp(old,fast,n));
-    printf("Host 8 MiB decoding: strtoul %.3f ms, scalar fast %.3f ms (not Switch throughput).\n",a*1000,b*1000);
-    free(input);free(old);free(fast);
+    assert(!memcmp(old,fast,n)&&!memcmp(old,scalar,n));
+    printf("Host 8 MiB decoding: strtoul %.3f ms, scalar %.3f ms, selected %.3f ms; NEON=%d (not Switch throughput).\n",a*1000,scalar_time*1000,b*1000,LEGACY_HEX_HAS_NEON);
+    free(input);free(old);free(fast);free(scalar);
 }
 int main(void)
 {
+#ifdef EXPECT_NEON
+    assert(LEGACY_HEX_HAS_NEON==EXPECT_NEON);
+#endif
     compare_decode();
+    compare_vector_boundaries();
     benchmark_decode();
     const size_t sizes[]={0,1,8,256,344,448,2047,2048,2049,22016,32768,131072,1048576};
     for (size_t i=0;i<sizeof sizes/sizeof sizes[0];i++) compare(sizes[i]);
@@ -124,7 +183,24 @@ int main(void)
     for(int repeat=0;repeat<8;repeat++) assert(legacy_hex_write(sink,data,size));
     assert(fflush(sink)==0);
     double fast=seconds()-begin;
-    fclose(sink); free(data);
+    fclose(sink);
+    char* scalar_hex=malloc(2*size),*selected_hex=malloc(2*size);
+    assert(scalar_hex&&selected_hex);
+    begin=seconds();
+    for(int repeat=0;repeat<8;repeat++) {
+        legacy_hex_encode_scalar(data,size,scalar_hex);
+        assert(scalar_hex[0]=='0');
+    }
+    double scalar_encode=seconds()-begin;
+    begin=seconds();
+    for(int repeat=0;repeat<8;repeat++) {
+        legacy_hex_encode(data,size,selected_hex);
+        assert(selected_hex[0]=='0');
+    }
+    double selected_encode=seconds()-begin;
+    assert(!memcmp(scalar_hex,selected_hex,2*size));
+    printf("Host 8 MiB pure encoding: scalar %.3f ms, selected %.3f ms; NEON=%d.\n",scalar_encode*1000,selected_encode*1000,LEGACY_HEX_HAS_NEON);
+    free(scalar_hex);free(selected_hex);free(data);
     printf("HEX byte-equivalence: %zu cases passed (all byte values covered).\n",sizeof sizes/sizeof sizes[0]);
     printf("Host 8 MiB encoding: legacy %.3f ms, lookup %.3f ms (not Switch throughput).\n",old*1000,fast*1000);
     return 0;

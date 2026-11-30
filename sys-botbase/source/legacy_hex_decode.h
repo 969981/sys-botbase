@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include "legacy_hex_neon.h"
 
 static inline int legacy_digit(unsigned char c,bool hex)
 {
@@ -26,7 +27,7 @@ static inline uint8_t legacy_decode_pair(unsigned char a,unsigned char b,bool he
     return (uint8_t)strtoul(pair,NULL,hex?16:10);
 }
 
-static inline void legacy_decode_bytes(const char* text,size_t length,bool hex,uint8_t* out)
+static inline void legacy_decode_bytes_scalar(const char* text,size_t length,bool hex,uint8_t* out)
 {
     size_t pos=0,i=0;
     if(length&1u) out[pos++]=legacy_decode_pair('0',(unsigned char)text[i++],hex);
@@ -34,6 +35,24 @@ static inline void legacy_decode_bytes(const char* text,size_t length,bool hex,u
         out[pos++]=legacy_decode_pair((unsigned char)text[i],(unsigned char)text[i+1],hex);
         i+=2;
     }
+}
+
+static inline void legacy_decode_bytes(const char* text,size_t length,bool hex,uint8_t* out)
+{
+#if LEGACY_HEX_HAS_NEON
+    if(hex) {
+        if(length&1u) {
+            *out++=legacy_decode_pair('0',(unsigned char)*text++,true);
+            --length;
+        }
+        while(length>=32) {
+            if(!legacy_neon_decode16(text,out))
+                legacy_decode_bytes_scalar(text,32,true,out);
+            text+=32;out+=16;length-=32;
+        }
+    }
+#endif
+    legacy_decode_bytes_scalar(text,length,hex,out);
 }
 
 // Historical syntax recognizes a lowercase x at index 1 when length >2,

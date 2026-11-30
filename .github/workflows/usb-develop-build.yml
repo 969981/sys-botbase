@@ -164,6 +164,16 @@ jobs:
           /tmp/legacy-hex-test | tee reports/firmware-hex-tests.txt
           clang -std=gnu11 -O2 -Wall -Wextra -Werror -I sys-botbase/source tests/legacy-hex-test.c -o /tmp/legacy-hex-bench
           /tmp/legacy-hex-bench | tee reports/firmware-hex-benchmark.txt
+      - name: ARM64 NEON execution and scalar fallback (QEMU correctness only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -DEXPECT_NEON=1 -I sys-botbase/source tests/legacy-hex-test.c -o /tmp/hex-arm64
+          qemu-aarch64 /tmp/hex-arm64 | tee reports/hex-arm64-neon.txt
+          aarch64-linux-gnu-gcc -std=gnu11 -O2 -Wall -Wextra -Werror -static -DLEGACY_HEX_FORCE_SCALAR -DEXPECT_NEON=0 -I sys-botbase/source tests/legacy-hex-test.c -o /tmp/hex-arm64-scalar
+          qemu-aarch64 /tmp/hex-arm64-scalar | tee reports/hex-arm64-scalar.txt
       - name: DLL TCP loopback tests and benchmark
         shell: bash
         run: |
