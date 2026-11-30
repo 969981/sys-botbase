@@ -162,6 +162,10 @@ Linux CI builds a test-only C shim against the installed libusb headers and chec
 
 The test-only PendingTransferRegistry atomically closes admission, snapshots active transfer lifetimes, requests cancellation without holding the registry lock, and publishes drain only after all cleanup-owned completions and cancellation dispatch finish. A timed-out or cancelled drain wait does not release native resources or reopen admission. Duplicate close shares the same drain task; a new connection needs a new registry. Rejected registration remains caller-owned. Fixtures cover cancel outcomes, inline completion, pre-submit cancellation, 256 register/close races and 128 parallel completions. Real interface/device/context shutdown and a native adapter are not implemented here; production transport is unchanged.
 
+### Native callback bridge fixture
+
+The Linux test-only native shim allocates real libusb transfer objects, attaches a pinned C# buffer and rooted callback, checks outgoing bytes in C and invokes the callback through the native function pointer with synthetic completion data. The bridge combines FrameSession, TransferLifetime and PendingTransferRegistry, verifying a 128KiB frame, timeout/cancel/disconnect mapping and cleanup on synthetic submit failure or rejected admission. No device is opened or claimed, no libusb_submit_transfer is called, and no production adapter or hardware throughput claim is made. The test uses the Linux Cdecl callback ABI; Windows requires independent validation.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

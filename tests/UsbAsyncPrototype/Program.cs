@@ -152,3 +152,5 @@ await DeviceHandleLeaseTests.Run();
 if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") NativeAbiTests.Run();
 
 await PendingTransferRegistryTests.Run();
+
+if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") await NativeCallbackBridgeTests.Run();
