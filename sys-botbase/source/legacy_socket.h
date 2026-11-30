@@ -1,6 +1,7 @@
 #ifndef LEGACY_SOCKET_H
 #define LEGACY_SOCKET_H
 #include <stdio.h>
+#include <errno.h>
 #include <unistd.h>
 #include <sys/socket.h>
 
@@ -21,5 +22,38 @@ static inline void legacy_socket_drop(int fd)
 {
     (void)shutdown(fd, SHUT_RDWR);
     (void)close(fd);
+}
+// Capture the socket object, not a reusable integer in the client table.
+// The caller owns this descriptor and must close it on completion/replacement.
+static inline int legacy_reply_capture(int fd)
+{
+    return fd < 0 ? -1 : dup(fd);
+}
+
+static inline int legacy_reply_done(int fd)
+{
+    if (fd < 0) return -1;
+    const char message[] = "done\n";
+    size_t sent = 0;
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags |= MSG_NOSIGNAL;
+#endif
+#ifdef MSG_DONTWAIT
+    // Never stall the command dispatcher behind an unread asynchronous reply.
+    flags |= MSG_DONTWAIT;
+#endif
+    while (sent < sizeof(message) - 1) {
+        ssize_t n = send(fd, message + sent, sizeof(message) - 1 - sent, flags);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            // An incomplete untagged frame cannot be recovered safely.
+            legacy_socket_drop(fd);
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    close(fd);
+    return 0;
 }
 #endif

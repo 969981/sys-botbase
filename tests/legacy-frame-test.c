@@ -59,10 +59,43 @@ static void test_socket_lifecycle(void)
     close(a[1]); close(b[1]);
     puts("Legacy socket alias shutdown, sticky error recovery and next-client output passed (host only).");
 }
+static void test_async_reply_owner(void)
+{
+    int a[2], b[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, a)==0);
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, b)==0);
+    int reply=legacy_reply_capture(a[0]);
+    assert(reply>=0 && reply!=a[0]);
+    // A later client can become stdout owner without changing the task owner.
+    int alias=dup(b[0]);
+    assert(alias>=0);
+    FILE* output=fdopen(alias,"w");
+    assert(output);
+    assert(fputs("other",output)>=0 && fflush(output)==0);
+    assert(legacy_reply_done(reply)==0);
+    char data[5];
+    assert(recv(a[1],data,5,MSG_WAITALL)==5 && memcmp(data,"done\n",5)==0);
+    assert(recv(b[1],data,5,MSG_WAITALL)==5 && memcmp(data,"other",5)==0);
+    // A disconnected owner must not route a late done to a reused fd number.
+    reply=legacy_reply_capture(a[0]);
+    assert(reply>=0);
+    int old=a[0];
+    legacy_socket_drop(a[0]);
+    assert(recv(a[1],data,5,0)==0);
+    assert(dup2(b[0],old)==old);
+    assert(legacy_reply_done(reply)<0);
+    assert(send(old,"fresh",5,0)==5);
+    assert(recv(b[1],data,5,MSG_WAITALL)==5 && memcmp(data,"fresh",5)==0);
+    close(old);
+    assert(fclose(output)==0);
+    close(a[1]); close(b[0]); close(b[1]);
+    puts("Async completion owner and disconnected descriptor reuse passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
     test_socket_lifecycle();
+    test_async_reply_owner();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);

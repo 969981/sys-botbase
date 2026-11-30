@@ -47,7 +47,7 @@ bool isConnectedToInternet(USBResponse* response);
 void sendResult(uint16_t success, USBResponse* response);
 
 // locks for thread
-Mutex freezeMutex, touchMutex, keyMutex, clickMutex;
+Mutex freezeMutex, touchMutex, keyMutex, clickMutex, outputMutex;
 
 // events for releasing or idling threads
 FreezeThreadState freeze_thr_state = Active;
@@ -56,6 +56,10 @@ u8 clickThreadState = 0; // 1 = break thread
 KeyData currentKeyEvent = { 0 };
 TouchData currentTouchEvent = { 0 };
 char* currentClick = NULL;
+// Only the command thread accesses commandReplyFd. The queued reply fd is
+// protected by clickMutex and transferred to the worker with the sequence.
+static int commandReplyFd = -1;
+static int currentClickReplyFd = -1;
 bool usb = false;
 
 // for cancelling the touch/click thread
@@ -188,9 +192,20 @@ void makeKeys(HiddbgKeyboardAutoPilotState* states, u64 sequentialCount)
 
 void makeClickSeq(char* seq)
 {
+    int replyFd = -1;
+    if (!usb) {
+        replyFd = legacy_reply_capture(commandReplyFd);
+        if (replyFd < 0) {
+            free(seq);
+            printf("\n");
+            return;
+        }
+    }
     mutexLock(&clickMutex);
     free(currentClick);
+    if (currentClickReplyFd >= 0) close(currentClickReplyFd);
     currentClick = seq;
+    currentClickReplyFd = replyFd;
     mutexUnlock(&clickMutex);
 }
 
@@ -1332,6 +1347,7 @@ int main()
 
     // click sequence thread
     mutexInit(&clickMutex);
+    mutexInit(&outputMutex);
     rc = threadCreate(&clickThread, sub_click, (void*)currentClick, NULL, THREAD_SIZE, 0x2C, -2);
     if (R_SUCCEEDED(rc))
         rc = threadStart(&clickThread);
@@ -1417,12 +1433,21 @@ void wifiMainLoop()
                 else for (int j = 0; j < len; j++) {
                     LegacyLineResult frame = legacy_line_feed(input->line, sizeof(input->line), &input->used, chunk[j]);
                     if (frame == LEGACY_LINE) {
-                        if (legacy_output_bind(stdout, STDOUT_FILENO, fd) < 0) { closed = true; break; }
+                        mutexLock(&outputMutex);
+                        if (legacy_output_bind(stdout, STDOUT_FILENO, fd) < 0) {
+                            mutexUnlock(&outputMutex);
+                            closed = true;
+                            break;
+                        }
+                        commandReplyFd = fd;
                         parseArgs(input->line, &argmain);
+                        commandReplyFd = -1;
                         if (echoCommands) printf("%s\n", input->line);
                         input->used = 0;
-                        if (fflush(stdout) != 0 || ferror(stdout)) {
-                            clearerr(stdout);
+                        bool outputFailed = fflush(stdout) != 0 || ferror(stdout);
+                        if (outputFailed) clearerr(stdout);
+                        mutexUnlock(&outputMutex);
+                        if (outputFailed) {
                             closed = true;
                             break;
                         }
@@ -1634,18 +1659,36 @@ void sub_click(void* arg)
         if (clickThreadState == 1)
             break;
 
+        int replyFd = -1;
+        bool completed = false;
+        mutexLock(&clickMutex);
         if (currentClick != NULL)
         {
-            mutexLock(&clickMutex);
             clickSequence(currentClick, &clickToken);
             free(currentClick); currentClick = NULL;
-            mutexUnlock(&clickMutex);
-            printf("done\n");
+            replyFd = currentClickReplyFd;
+            currentClickReplyFd = -1;
+            completed = true;
         }
+        mutexUnlock(&clickMutex);
 
+        if (completed) {
+            // Never acquire outputMutex while holding clickMutex: the command
+            // thread can submit a new sequence while serializing its output.
+            mutexLock(&outputMutex);
+            if (usb) printf("done\n"); // preserve legacy USB/local stdout behavior
+            else if (replyFd >= 0) (void)legacy_reply_done(replyFd);
+            mutexUnlock(&outputMutex);
+        }
         clickToken = 0;
         svcSleepThread(1e+6L);
     }
+    mutexLock(&clickMutex);
+    free(currentClick);
+    currentClick = NULL;
+    if (currentClickReplyFd >= 0) close(currentClickReplyFd);
+    currentClickReplyFd = -1;
+    mutexUnlock(&clickMutex);
 }
 
 bool isUSB()

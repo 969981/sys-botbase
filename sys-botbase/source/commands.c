@@ -563,13 +563,14 @@ void key(HiddbgKeyboardAutoPilotState* states, u64 sequentialCount)
 
 void clickSequence(char* seq, u8* token)
 {
-    const char delim = ','; // used for chars and sticks
+    const char delim[] = ","; // NUL-terminated delimiter for reentrant tokenization
     const char startWait = 'W';
     const char startPress = '+';
     const char startRelease = '-';
     const char startLStick = '%';
     const char startRStick = '&';
-    char* command = strtok(seq, &delim);
+    char* state = NULL;
+    char* command = strtok_r(seq, delim, &state);
     HidNpadButton currKey = { 0 };
     u64 currentWait = 0;
 
@@ -586,7 +587,7 @@ void clickSequence(char* seq, u8* token)
             if (x > JOYSTICK_MAX) x = JOYSTICK_MAX;
             if (x < JOYSTICK_MIN) x = JOYSTICK_MIN;
             s64 y = 0;
-            command = strtok(NULL, &delim);
+            command = strtok_r(NULL, delim, &state);
             if (command != NULL)
                 y = parseStringToSignedLong(command);
             if (y > JOYSTICK_MAX) y = JOYSTICK_MAX;
@@ -600,7 +601,7 @@ void clickSequence(char* seq, u8* token)
             if (x > JOYSTICK_MAX) x = JOYSTICK_MAX;
             if (x < JOYSTICK_MIN) x = JOYSTICK_MIN;
             s64 y = 0;
-            command = strtok(NULL, &delim);
+            command = strtok_r(NULL, delim, &state);
             if (command != NULL)
                 y = parseStringToSignedLong(command);
             if (y > JOYSTICK_MAX) y = JOYSTICK_MAX;
@@ -634,7 +635,7 @@ void clickSequence(char* seq, u8* token)
             release(currKey);
         }
 
-        command = strtok(NULL, &delim);
+        command = strtok_r(NULL, delim, &state);
     }
 }
 
