@@ -148,3 +148,5 @@ Console.WriteLine("USB async frame fixture: six failure paths, pre-cancel, four 
 await TransferLifetimeTests.Run();
 
 await DeviceHandleLeaseTests.Run();
+
+if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") NativeAbiTests.Run();

@@ -207,11 +207,12 @@ jobs:
           sudo apt-get install -y libusb-1.0-0-dev pkg-config
           clang -std=gnu11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined tests/usb-native-api-smoke.c $(pkg-config --cflags --libs libusb-1.0) -o /tmp/usb-native-api-smoke
           timeout 30s /tmp/usb-native-api-smoke | tee reports/usb-native-api-smoke.log
+          clang -std=gnu11 -O2 -Wall -Wextra -Werror -shared -fPIC tests/usb-native-abi-shim.c $(pkg-config --cflags --libs libusb-1.0) -o /tmp/libusb-prototype-abi.so
       - name: USB native async API audit and simulated frame lifecycle
         shell: bash
         run: |
           set -euo pipefail
-          dotnet run --project tests/UsbAsyncPrototype/UsbAsyncPrototype.csproj -c Release | tee reports/usb-async-prototype.log
+          USB_NATIVE_ABI_TEST=1 LD_LIBRARY_PATH="/tmp:${LD_LIBRARY_PATH:-}" timeout 90s dotnet run --project tests/UsbAsyncPrototype/UsbAsyncPrototype.csproj -c Release | tee reports/usb-async-prototype.log
       - name: Build and self-test device benchmark tool
         shell: bash
         run: |
