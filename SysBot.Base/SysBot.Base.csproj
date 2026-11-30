@@ -14,4 +14,10 @@
     <!-- Enable nullable annotations for the existing mixed legacy codebase; flow analysis is a separate migration. -->
     <Nullable>annotations</Nullable>
   </PropertyGroup>
+  <ItemGroup Condition="'$(AcnhLegacy)' == 'true'">
+    <PackageReference Include="SixLabors.ImageSharp" Version="2.1.12" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(AcnhLegacy)' != 'true'">
+    <Compile Remove="Screenshot/LegacyScreenshot.cs" />
+  </ItemGroup>
 </Project>

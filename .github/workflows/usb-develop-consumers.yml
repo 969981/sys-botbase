@@ -41,7 +41,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dotnet build SysBot.Base/SysBot.Base.csproj -c Release -p:CopyLocalLockFileAssemblies=true -o "$RUNNER_TEMP/candidate"
+          dotnet build SysBot.Base/SysBot.Base.csproj -c Release -p:AcnhLegacy=true -p:CopyLocalLockFileAssemblies=true -o "$RUNNER_TEMP/candidate"
+      - name: ACNH screenshot API smoke test
+        shell: bash
+        run: |
+          dotnet run --project tests/AcnhLegacy/AcnhLegacy.csproj -c Release -p:AcnhLegacy=true
       - name: Baseline and replacement comparison
         shell: bash
         env:
