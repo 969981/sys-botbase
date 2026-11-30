@@ -13,7 +13,8 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def inventory(root):
+def inventory(root, acnh=False):
+    required_packages = REQUIRED_PACKAGES | ({"sixlabors.imagesharp"} if acnh else set())
     files = {}
     for path in sorted(root.rglob("*")):
         if not path.is_file():
@@ -53,12 +54,13 @@ def inventory(root):
                 found = next((n for n in candidates if n in files and files[n]["size"] > 0), None)
                 require(found is not None, f"Missing {kind} asset from {library}: {asset}")
                 runtime.append({"kind": kind, "asset": asset, "file": found})
-        if package in REQUIRED_PACKAGES:
+        if package in required_packages:
             require(any(a["kind"] == "runtime" and a["file"].lower().endswith(".dll") for a in runtime),
                     f"No managed runtime DLL found for {library}")
             direct.add(package)
         packages[library] = runtime
-    require(direct == REQUIRED_PACKAGES, f"Missing dependency packages: {REQUIRED_PACKAGES - direct}")
+    require(direct == required_packages, f"Missing dependency packages: {required_packages - direct}")
+    require(acnh == any(k.lower().startswith("sixlabors.imagesharp/") for k in packages), "Unexpected ImageSharp variant dependency")
     return {"sdk": sdk, "target": target_name, "packages": packages, "files": files}
 
 
@@ -66,8 +68,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("generate", "verify"))
     parser.add_argument("directory", type=Path)
+    parser.add_argument('--acnh', action='store_true')
     args = parser.parse_args()
-    result = inventory(args.directory)
+    result = inventory(args.directory, args.acnh)
     manifest = args.directory / MANIFEST
     if args.mode == "generate":
         manifest.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

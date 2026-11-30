@@ -81,5 +81,5 @@ data = {
 (report / "consumer-build.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 # Diagnostic workflow independent of release. DLL-only failures are evidence;
 # baseline and dependency-aligned must pass for this job to succeed.
-if not rows[0]["build_passed"] or not rows[2]["build_passed"]:
-    raise SystemExit("Baseline or dependency-aligned consumer build did not pass")
+if not all(row["build_passed"] for row in rows):
+    raise SystemExit("At least one consumer build mode did not pass")

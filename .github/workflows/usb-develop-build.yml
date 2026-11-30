@@ -93,6 +93,41 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  acnh-dll:
+    name: ACNH Legacy DLL (.NET 10)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and verify ACNH variant
+        shell: pwsh
+        run: |
+          $sdk = dotnet --version
+          if ($LASTEXITCODE -ne 0 -or $sdk -notmatch '^10\.') { throw "Expected .NET 10" }
+          dotnet build SysBot.Base/SysBot.Base.csproj -c Release -p:AcnhLegacy=true -p:ContinuousIntegrationBuild=true -p:CopyLocalLockFileAssemblies=true -o dist/acnh-dll
+          if ($LASTEXITCODE -ne 0) { throw 'ACNH DLL build failed' }
+          $sdk | Set-Content -Encoding utf8 dist/acnh-dll/SDK-VERSION.txt
+          python .github/scripts/verify-dll-artifact.py generate dist/acnh-dll --acnh
+          if ($LASTEXITCODE -ne 0) { throw 'ACNH manifest failed' }
+          dotnet run --project tests/AcnhLegacy/AcnhLegacy.csproj -c Release -p:AcnhLegacy=true
+          if ($LASTEXITCODE -ne 0) { throw 'ACNH smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usb-develop-acnh-dll
+          path: dist/acnh-dll/
+          if-no-files-found: error
+          retention-days: 30
+
+  consumer-compat:
+    uses: ./.github/workflows/usb-develop-consumers.yml
+
   protocol-tests:
     name: Legacy protocol regression and loopback benchmark
     runs-on: ubuntu-latest
@@ -200,7 +235,7 @@ jobs:
 
   bundle:
     name: Verify and bundle firmware + DLL
-    needs: [firmware, dll, protocol-tests, api-compat, upstream-compat]
+    needs: [firmware, dll, acnh-dll, protocol-tests, api-compat, upstream-compat, consumer-compat]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -217,14 +252,20 @@ jobs:
         with:
           name: usb-develop-dll
           path: bundle/dll
+      - uses: actions/download-artifact@v4
+        with:
+          name: usb-develop-acnh-dll
+          path: bundle/acnh-dll
       - name: Generate provenance and checksums
         shell: bash
         run: |
           set -euo pipefail
           (cd bundle/firmware && sha256sum -c SHA256SUMS)
           python .github/scripts/verify-dll-artifact.py verify bundle/dll
+          python .github/scripts/verify-dll-artifact.py verify bundle/acnh-dll --acnh
+          if cmp -s bundle/dll/SysBot.Base.dll bundle/acnh-dll/SysBot.Base.dll; then echo 'DLL variants must differ'; exit 1; fi
           printf 'repository=%s\ncommit=%s\nref=%s\nrun_id=%s\nrun_attempt=%s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > bundle/BUILDINFO.txt
-          (cd bundle && find firmware dll -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum BUILDINFO.txt >> SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd bundle && find firmware dll acnh-dll -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum BUILDINFO.txt >> SHA256SUMS && sha256sum -c SHA256SUMS)
           {
             echo '### Firmware + DLL build'
             echo "- Commit: $GITHUB_SHA"
@@ -264,6 +305,7 @@ jobs:
           cp bundle/firmware/usb-botbase-usb.zip release/usb-develop-usb.zip
           cp bundle/BUILDINFO.txt release/BUILDINFO.txt
           (cd bundle/dll && zip -q -r ../../release/usb-develop-dll.zip .)
+          (cd bundle/acnh-dll && zip -q -r ../../release/usb-develop-acnh-dll.zip .)
           (cd bundle && zip -q -r ../release/usb-develop-firmware-dll.zip .)
           for archive in release/*.zip; do unzip -tq "$archive"; done
           (cd release && sha256sum *.nsp *.zip BUILDINFO.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
@@ -281,7 +323,8 @@ jobs:
           - Commit: $GITHUB_SHA
           - Build: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
           - Firmware: ARM64, Wi-Fi and USB installation ZIPs contain the same NSP.
-          - DLL: SysBot.Base (.NET 10) and resolved runtime dependencies.
+          - Standard DLL: SysBot.Base (.NET 10) and resolved runtime dependencies.
+          - ACNH Legacy DLL: separate ZIP with screenshot APIs and legacy delegate logging. Choose one DLL variant; do not mix their files.
           - Combined ZIP includes firmware, DLL, build provenance and checksums.
 
           Install exactly one firmware ZIP at the SD card root and reboot.
