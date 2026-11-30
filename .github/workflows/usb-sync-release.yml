@@ -85,6 +85,17 @@ jobs:
                 complete=false
               fi
             done
+            # A previous upload can stop after adding ZIPs but before updating checksums.
+            if "$complete"; then
+              manifest_dir="$(mktemp -d)"
+              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$manifest_dir"
+              for asset in usb-botbase.nsp "usb-botbase-${RELEASE_TAG}.zip" "usb-botbase-${RELEASE_TAG}-wifi.zip" "usb-botbase-${RELEASE_TAG}-usb.zip"; do
+                if ! awk -v name="$asset" '$2 == name {found=1} END {exit !found}' "$manifest_dir/SHA256SUMS"; then
+                  complete=false
+                fi
+              done
+              rm -rf "$manifest_dir"
+            fi
             if "$complete"; then
               echo "Existing release $RELEASE_TAG already has both install modes."
               echo "backfill=false" >> "$GITHUB_OUTPUT"
