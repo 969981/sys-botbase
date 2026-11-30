@@ -327,27 +327,35 @@ static void sendReadData(u8* data, u64 size)
     }
 }
 
-void peek(u64 offset, u64 size)
+static void peekCore(u64 offset, u64 size,bool alreadyAttached)
 {
     if (!validReadRange(offset, size) || (usb && size > UINT32_MAX)) {
+        if(alreadyAttached) detach();
         sendReadFailure();
         return;
     }
     if (size == 0) {
+        if(alreadyAttached) detach();
         sendReadFailure();
         return;
     }
     u8* out = malloc((size_t)size);
     if (!out) {
+        if(alreadyAttached) detach();
         sendReadFailure();
         return;
     }
-    attach();
+    if(!alreadyAttached) attach();
     Result rc = readMem(out, offset, size);
     detach();
     if (R_FAILED(rc)) sendReadFailure();
     else sendReadData(out, size);
     free(out);
+}
+
+void peek(u64 offset,u64 size)
+{
+    peekCore(offset,size,false);
 }
 
 // Consumes an attached handle if supplied, including validation/allocation errors.
@@ -445,7 +453,7 @@ void peekMulti(u64* offset,u64* size,u64 count)
 // Resolve a fresh base against the SAME debug handle that will read memory.
 // No cross-command cache. Caller holds freezeMutex. Check the active PID
 // again after base discovery to reject observed process changes.
-static bool beginRelativeRead(bool mainBase,u64* base)
+static bool beginRelativeRead(bool mainBase,u64* base,u64* pidOut)
 {
     uint64_t start=perf_start(perf_command_active);
     u64 pid=0,current=0;
@@ -463,6 +471,7 @@ static bool beginRelativeRead(bool mainBase,u64* base)
         detach();
         *base=0;
     }
+    if(pidOut) *pidOut=ok?pid:0;
     perf_end(perf_command_active,PERF_METADATA,start,0,!ok);
     return ok;
 }
@@ -470,7 +479,7 @@ static bool beginRelativeRead(bool mainBase,u64* base)
 void peekRelative(u64 offset,u64 size,bool mainBase)
 {
     u64 base=0;
-    if (!beginRelativeRead(mainBase,&base)) { sendReadFailure(); return; }
+    if (!beginRelativeRead(mainBase,&base,NULL)) { sendReadFailure(); return; }
     if (!relative_read_resolve(base,&offset,&size,1)) {
         detach();
         sendReadFailure();
@@ -482,12 +491,60 @@ void peekRelative(u64 offset,u64 size,bool mainBase)
 void peekRelativeMulti(u64* offsets,u64* sizes,u64 count,bool mainBase)
 {
     u64 base=0;
-    if (!beginRelativeRead(mainBase,&base)) { sendReadFailure(); return; }
+    if (!beginRelativeRead(mainBase,&base,NULL)) { sendReadFailure(); return; }
     if (!relative_read_resolve(base,offsets,sizes,(size_t)count)) {
         detach();
         sendReadFailure();
         return;
     }
+    peekMultiCore(offsets,sizes,count,true);
+}
+
+static bool attachedPointerWord(void* context,uint64_t address,uint64_t* value)
+{
+    (void)context;
+    return R_SUCCEEDED(readMem((u8*)value,address,sizeof(*value)));
+}
+static bool sameActivePid(u64 pid)
+{
+    u64 current=0;
+    return pid!=0 && R_SUCCEEDED(pmdmntGetApplicationProcessId(&current)) && current==pid;
+}
+
+void peekPointer(const PointerReadChain* chain)
+{
+    u64 base=0,pid=0,address=0;
+    if(!chain||!chain->size||!beginRelativeRead(true,&base,&pid)) { sendReadFailure(); return; }
+    if(!pointer_resolve_read(base,chain,attachedPointerWord,NULL,&address)||!sameActivePid(pid)) {
+        detach();
+        sendReadFailure();
+        return;
+    }
+    // Preserve pointerPeek's full-response allocation and single final read.
+    peekCore(address,chain->size,true);
+}
+
+void peekPointerMulti(const PointerReadChain* chains,size_t count)
+{
+    if(!chains||!count||count>40) { sendReadFailure(); return; }
+    u64 offsets[40],sizes[40],total=0,base=0,pid=0;
+    // Reject invalid aggregate allocation sizes before attaching.
+    for(size_t i=0;i<count;i++) {
+        if(!chains[i].jumps||!chains[i].count||!chains[i].size||chains[i].size>SIZE_MAX-total) {
+            sendReadFailure(); return;
+        }
+        sizes[i]=chains[i].size;
+        total+=sizes[i];
+    }
+    if(usb && total>UINT32_MAX) { sendReadFailure(); return; }
+    if(!beginRelativeRead(true,&base,&pid)) { sendReadFailure(); return; }
+    for(size_t i=0;i<count;i++) {
+        if(!pointer_resolve_read(base,&chains[i],attachedPointerWord,NULL,&offsets[i])) {
+            detach(); sendReadFailure(); return;
+        }
+    }
+    if(!sameActivePid(pid)) { detach(); sendReadFailure(); return; }
+    // All chains use the same process handle; output order is unchanged.
     peekMultiCore(offsets,sizes,count,true);
 }
 

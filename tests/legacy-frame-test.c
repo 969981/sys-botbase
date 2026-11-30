@@ -7,6 +7,7 @@
 #include "performance_profile.h"
 #include "performance_metrics.h"
 #include "relative_read.h"
+#include "pointer_read.h"
 #include <signal.h>
 #include "args.h"
 
@@ -171,6 +172,48 @@ static void test_relative_read_ranges(void)
     assert(relative_read_resolve(1,zero,empty,1) && zero[0]==UINT64_MAX);
     puts("Relative read ranges: order, overflow, no partial mutation and empty range passed (host only).");
 }
+typedef struct { size_t calls; bool fail; bool zero; } PointerFixture;
+static bool mock_pointer_word(void* context,uint64_t address,uint64_t* value)
+{
+    PointerFixture* f=context;
+    ++f->calls;
+    if(f->fail) return false;
+    if(f->zero) { *value=0; return true; }
+    if(address==0x1010) { *value=0x2000; return true; }
+    if(address==0x1ff8) { *value=0x3000; return true; }
+    return false;
+}
+static void test_pointer_read(void)
+{
+    const int64_t jumps[]={16,-8};
+    PointerReadChain chain={jumps,2,24,448};
+    PointerFixture f={0};
+    uint64_t result=0;
+    assert(pointer_resolve_read(0x1000,&chain,mock_pointer_word,&f,&result));
+    assert(result==0x3018 && f.calls==2);
+    chain.final_jump=-24;
+    assert(pointer_resolve_read(0x1000,&chain,mock_pointer_word,&f,&result) && result==0x2fe8);
+    chain.final_jump=INT64_MIN;
+    assert(!pointer_resolve_read(0x1000,&chain,mock_pointer_word,&f,&result) && result==0x2fe8);
+    chain.final_jump=0;
+    chain.size=UINT64_MAX;
+    assert(!pointer_resolve_read(0x1000,&chain,mock_pointer_word,&f,&result));
+    chain.size=8;
+    f.fail=true;
+    assert(!pointer_resolve_read(0x1000,&chain,mock_pointer_word,&f,&result));
+    f.fail=false; f.zero=true;
+    assert(!pointer_resolve_read(0x1000,&chain,mock_pointer_word,&f,&result));
+    f.zero=false;
+    size_t calls=f.calls;
+    int64_t overflow[]={INT64_MAX};
+    chain.jumps=overflow; chain.count=1;
+    assert(!pointer_resolve_read(UINT64_MAX-1,&chain,mock_pointer_word,&f,&result) && f.calls==calls);
+    chain.jumps=jumps; chain.count=0;
+    assert(!pointer_resolve_read(0x1000,&chain,mock_pointer_word,&f,&result) && f.calls==calls);
+    assert(pointer_add_signed(UINT64_C(1)<<63,INT64_MIN,&result)&&result==0);
+    assert(!pointer_add_signed(UINT64_MAX,1,&result));
+    puts("Pointer read resolver: positive/negative jumps, final offset, null/failure and overflow passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -179,6 +222,7 @@ int main(void)
     test_performance_profile();
     test_performance_metrics();
     test_relative_read_ranges();
+    test_pointer_read();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);

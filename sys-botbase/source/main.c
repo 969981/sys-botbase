@@ -845,64 +845,53 @@ int argmain(int argc, char** argv)
         s64 jumps[count];
         for (int i = 2; i < argc - 1; i++)
             jumps[i - 2] = parseStringToSignedLong(argv[i]);
-        u64 solved = followMainPointer(jumps, count);
-        if (!solved) { sendReadFailure(); return 0; }
-        u64 magnitude = finalJump < 0 ? (u64)(-(finalJump + 1)) + 1 : (u64)finalJump;
-        if (finalJump < 0 ? magnitude > solved : magnitude > UINT64_MAX - solved) { sendReadFailure(); return 0; }
-        peek(finalJump < 0 ? solved - magnitude : solved + magnitude, size);
+        PointerReadChain chain = { .jumps=jumps, .count=(size_t)count, .final_jump=finalJump, .size=size };
+        peekPointer(&chain);
     }
 
     // Existing legacy syntax: size and signed jumps, separated by '*'.
     if (!strcmp(argv[0], "pointerPeekMulti"))
     {
-        u64 offsets[40], sizes[40], itemCount = 0;
-        int first = 1;
-        while (first < argc) {
-            int end = first;
-            while (end < argc && strcmp(argv[end], "*") != 0) end++;
-            if (end - first < 3 || itemCount >= 40 || (end == argc - 1 && !strcmp(argv[end], "*"))) {
-                sendReadFailure();
-                return 0;
-            }
+        // Parse the complete batch before attaching. One scratch allocation
+        // instead of an allocation and process attachment for every chain.
+        PointerReadChain chains[40];
+        size_t itemCount=0, used=0;
+        int first=1;
+        if (argc<4) { sendReadFailure(); return 0; }
+        s64* jumps=malloc((size_t)argc*sizeof(*jumps));
+        if (!jumps) { sendReadFailure(); return 0; }
+        while (first<argc) {
+            int end=first;
+            while(end<argc && strcmp(argv[end],"*")!=0) end++;
+            if(end-first<3 || itemCount>=40 || end==argc-1) goto pointer_batch_fail;
             char* stop;
-            errno = 0;
-            u64 size = strtoull(argv[first], &stop,
-                !strncmp(argv[first], "0x", 2) || !strncmp(argv[first], "0X", 2) ? 16 : 10);
-            if (errno || stop == argv[first] || *stop || argv[first][0] == '-' || size == 0) {
-                sendReadFailure();
-                return 0;
+            errno=0;
+            u64 size=strtoull(argv[first],&stop,
+                !strncmp(argv[first],"0x",2)||!strncmp(argv[first],"0X",2)?16:10);
+            if(errno||stop==argv[first]||*stop||argv[first][0]=='-'||size==0) goto pointer_batch_fail;
+            size_t start=used;
+            s64 finalJump=0;
+            for(int i=first+1;i<end;i++) {
+                const char* num=argv[i];
+                const char* digits=(*num=='+'||*num=='-')?num+1:num;
+                errno=0;
+                s64 jump=strtoll(num,&stop,
+                    !strncmp(digits,"0x",2)||!strncmp(digits,"0X",2)?16:10);
+                if(errno||stop==num||*stop) goto pointer_batch_fail;
+                if(i==end-1) finalJump=jump;
+                else jumps[used++]=jump;
             }
-            size_t count = (size_t)(end - first - 2);
-            s64* jumps = malloc(count * sizeof(*jumps));
-            if (!jumps) {
-                sendReadFailure();
-                return 0;
-            }
-            bool valid = true;
-            s64 finalJump = 0;
-            for (int i = first + 1; i < end; i++) {
-                const char* num = argv[i];
-                const char* digits = (*num == '+' || *num == '-') ? num + 1 : num;
-                errno = 0;
-                s64 jump = strtoll(num, &stop,
-                    !strncmp(digits, "0x", 2) || !strncmp(digits, "0X", 2) ? 16 : 10);
-                if (errno || stop == num || *stop) { valid = false; break; }
-                if (i == end - 1) finalJump = jump;
-                else jumps[i - first - 1] = jump;
-            }
-            u64 solved = valid ? followMainPointer(jumps, count) : 0;
-            free(jumps);
-            u64 magnitude = finalJump < 0 ? (u64)(-(finalJump + 1)) + 1 : (u64)finalJump;
-            if (!solved || (finalJump < 0 ? magnitude > solved : magnitude > UINT64_MAX - solved)) {
-                sendReadFailure();
-                return 0;
-            }
-            offsets[itemCount] = finalJump < 0 ? solved - magnitude : solved + magnitude;
-            sizes[itemCount++] = size;
-            first = end + 1;
+            chains[itemCount++]=(PointerReadChain){.jumps=jumps+start,.count=used-start,.final_jump=finalJump,.size=size};
+            first=end+1;
         }
-        if (!itemCount) sendReadFailure();
-        else peekMulti(offsets, sizes, itemCount);
+        peekPointerMulti(chains,itemCount);
+        free(jumps);
+        return 0;
+
+pointer_batch_fail:
+        free(jumps);
+        sendReadFailure();
+        return 0;
     }
 
     // pointerPoke <data to be sent> <first (main) jump> <additional jumps> <final jump in pointerexpr>

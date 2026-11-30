@@ -76,6 +76,10 @@ The enhanced DLL exposes `GetFirmwarePerformanceAsync(stage, token)` and `GetFir
 
 `peek`, `peekMain`, `peekMulti`, and `peekMainMulti` resolve the base and execute the read with one command-scoped debug handle. They do not fetch title version or build ID. A fresh active PID is resolved each time and rechecked after base discovery. The legacy requirement for a valid main module is retained even for heap reads; zero/invalid base and overflowing ranges fail with the existing empty-read response (LF or zero USB length). No cached handles or bases across requests. Absolute reads, pointer chains, writes and explicit identity queries retain their existing paths. The metadata metric now includes lightweight base discovery in addition to explicit full metadata queries; compare by command type. Hardware timing and process-switch races remain to be validated.
 
+### Pointer read lifecycle
+
+`pointerPeek` and `pointerPeekMulti` use one command-scoped debug handle for all dereferences and final payload reads. The multi parser validates the complete batch before process attachment (up to the existing 40 chains). Chain order, signed jumps, final non-dereferenced offset, response framing and full-response allocation are unchanged. The active PID is checked after base discovery and again after chain resolution; the handle stays bound to the original process. No across-command caching, automatic retries, or writes are introduced. Pointer address-only queries and pointer writes are unchanged. A failed chain aborts the full batch with the legacy empty-read response. Host fixtures verify address arithmetic, not live process behavior.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

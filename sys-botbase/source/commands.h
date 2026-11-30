@@ -1,5 +1,6 @@
 #include <switch.h>
 #include <time.h>
+#include "pointer_read.h"
 #define TOUCHPOLLMIN 15000000L // touch screen polling rate seems to be 15ms (no idea how to change)
 
 extern Handle debughandle;
@@ -69,6 +70,8 @@ void peekInfinite(u64 offset, u64 size);
 void peekMulti(u64* offset, u64* size, u64 count);
 void peekRelative(u64 offset,u64 size,bool mainBase);
 void peekRelativeMulti(u64* offsets,u64* sizes,u64 count,bool mainBase);
+void peekPointer(const PointerReadChain* chain);
+void peekPointerMulti(const PointerReadChain* chains,size_t count);
 Result readMem(u8* out, u64 offset, u64 size);
 void click(HidNpadButton btn);
 void press(HidNpadButton btn);
