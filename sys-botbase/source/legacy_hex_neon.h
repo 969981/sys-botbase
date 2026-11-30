@@ -8,7 +8,7 @@
 
 static inline void legacy_neon_encode16(const uint8_t* input,char* output)
 {
-    static const uint8_t alphabet[16]="0123456789ABCDEF";
+    static const uint8_t alphabet[16]={'0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F'};
     const uint8x16_t table=vld1q_u8(alphabet);
     const uint8x16_t v=vld1q_u8(input);
     uint8x16x2_t chars;
