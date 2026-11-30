@@ -1,4 +1,6 @@
 using System;
+using System.Buffers;
+using System.Buffers.Text;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -111,7 +113,7 @@ public static class SwitchCommand
     /// <param name="crlf">Line terminator (unused by USB protocol)</param>
     /// <returns>Encoded command bytes</returns>
     public static byte[] Peek(uint offset, int count, bool crlf = true)
-        => Encode($"peek 0x{offset:X8} {count}", crlf);
+        => count < 0 ? Encode($"peek 0x{offset:X8} {count}", crlf) : EncodePeek("peek 0x"u8, offset, 8, count, crlf);
 
     /// <summary>
     /// Requests the Bot to send <see cref="count"/> bytes from absolute <see cref="offset"/>.
@@ -121,7 +123,7 @@ public static class SwitchCommand
     /// <param name="crlf">Line terminator (unused by USB protocol)</param>
     /// <returns>Encoded command bytes</returns>
     public static byte[] PeekAbsolute(ulong offset, int count, bool crlf = true)
-        => Encode($"peekAbsolute 0x{offset:X16} {count}", crlf);
+        => count < 0 ? Encode($"peekAbsolute 0x{offset:X16} {count}", crlf) : EncodePeek("peekAbsolute 0x"u8, offset, 16, count, crlf);
 
     /// <summary>
     /// Requests the Bot to send concat bytes from offsets of sizes in the <see cref="offsetSizeDictionary"/> in absolute space.
@@ -140,7 +142,7 @@ public static class SwitchCommand
     /// <param name="crlf">Line terminator (unused by USB protocol)</param>
     /// <returns>Encoded command bytes</returns>
     public static byte[] PeekMain(ulong offset, int count, bool crlf = true)
-        => Encode($"peekMain 0x{offset:X16} {count}", crlf);
+        => count < 0 ? Encode($"peekMain 0x{offset:X16} {count}", crlf) : EncodePeek("peekMain 0x"u8, offset, 16, count, crlf);
 
     /// <summary>
     /// Requests the Bot to send concat bytes from offsets of sizes in the <see cref="offsetSizeDictionary"/> relative to the main region.
@@ -289,6 +291,28 @@ public static class SwitchCommand
     /// <returns>Encoded command bytes</returns>
     public static byte[] TypeMultipleKeys(IEnumerable<HidKeyboardKey> keys, bool crlf = true) => Encode($"key{string.Concat(keys.Select(z => $" {(int)z}"))}", crlf);
 
+    // The public API still returns a fresh owned byte[]. Format ASCII directly,
+    // avoiding intermediate managed strings (including the CRLF concatenation).
+    private static byte[] EncodePeek(ReadOnlySpan<byte> prefix, ulong offset, byte width, int count, bool crlf)
+    {
+        Span<byte> command = stackalloc byte[64];
+        prefix.CopyTo(command);
+        int length = prefix.Length;
+        if (!Utf8Formatter.TryFormat(offset, command[length..], out int n, new StandardFormat('X', width)))
+            throw new InvalidOperationException("Could not format peek offset.");
+        length += n;
+        command[length++] = (byte)' ';
+        if (!Utf8Formatter.TryFormat(count, command[length..], out n))
+            throw new InvalidOperationException("Could not format peek size.");
+        length += n;
+        if (crlf)
+        {
+            command[length++] = (byte)'\r';
+            command[length++] = (byte)'\n';
+        }
+        return command[..length].ToArray();
+    }
+
     private static byte[] Encode(string command, bool crlf = true)
     {
         if (crlf)
@@ -303,15 +327,10 @@ public static class SwitchCommand
         => string.Concat(offsetSizeDictionary.Select(z => $" 0x{z.Key:X16} {z.Value}"));
 
     private static string ToHex(byte[] data)
-                => string.Concat(data.Select(z => $"{z:X2}"));
+        => Convert.ToHexString(data);
 
     private static string ToHex(ReadOnlySpan<byte> data)
-    {
-        var result = new StringBuilder(data.Length * 2);
-        foreach (var b in data)
-            result.Append(b.ToString("X2"));
-        return result.ToString();
-    }
+        => Convert.ToHexString(data);
 
     /*
      *

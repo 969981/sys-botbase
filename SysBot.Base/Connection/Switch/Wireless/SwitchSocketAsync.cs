@@ -658,7 +658,7 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
     {
         int length = destination.Length;
         int size = checked(length * 2 + 1); // ASCII hex + newline
-        string commandName = DescribeCommand(cmd);
+        // Format diagnostic text only on the exceptional path.
 
         await _commandGate.WaitAsync(token).ConfigureAwait(false);
         // Cancellation before transmission is harmless, not a broken frame.
@@ -705,7 +705,7 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
                         if (frameLength != size)
                             throw new InvalidDataException(
                                 $"sys-botbase returned a complete but short response frame: " +
-                                $"command={commandName}; expectedBytes={size}; receivedBytes={frameLength}; " +
+                                $"command={DescribeCommand(cmd)}; expectedBytes={size}; receivedBytes={frameLength}; " +
                                 $"prefixHex={ResponsePrefixHex(buffer.AsSpan(0, received))}. " +
                                 "The LF boundary was consumed; the TCP stream remains synchronized.");
 
@@ -717,7 +717,7 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
                 }
 
                 throw new IOException(
-                    $"Malformed sys-botbase hex response (missing LF): command={commandName}; " +
+                    $"Malformed sys-botbase hex response (missing LF): command={DescribeCommand(cmd)}; " +
                     $"expectedBytes={size}; receivedBytes={received}; " +
                     $"prefixHex={ResponsePrefixHex(buffer.AsSpan(0, received))}.");
             }
@@ -726,7 +726,7 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
             {
                 throw new TimeoutException(
                     $"sys-botbase binary response timeout ({_responseTimeout.TotalSeconds}s): " +
-                    $"command={commandName}; expectedBytes={size}; receivedBytes={received}; " +
+                    $"command={DescribeCommand(cmd)}; expectedBytes={size}; receivedBytes={received}; " +
                     "the incomplete TCP frame was discarded; reconnect before further I/O.",
                     ex);
             }
@@ -738,13 +738,13 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
             // malformed framing is ambiguous and permanently poisons this socket.
             if (!completeFrameConsumed)
                 MarkTransportDesynchronized(
-                    $"binary command={commandName}; receivedBytes={received}/{size}; " +
+                    $"binary command={DescribeCommand(cmd)}; receivedBytes={received}/{size}; " +
                     $"failure={ex.GetType().Name}: {ex.Message}");
             string prefix = buffer is null || received == 0
                 ? string.Empty
                 : ResponsePrefixHex(buffer.AsSpan(0, Math.Min(received, size)));
             LogError(
-                $"sys-botbase binary command={commandName}; expectedBytes={size}; " +
+                $"sys-botbase binary command={DescribeCommand(cmd)}; expectedBytes={size}; " +
                 $"receivedBytes={received}; frameConsumed={completeFrameConsumed}; " +
                 $"prefixHex={prefix}; failure={ex.Message}");
             throw;

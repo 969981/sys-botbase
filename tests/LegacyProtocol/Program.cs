@@ -19,6 +19,57 @@ static byte[] Expected(ulong address, int length)
 if(Environment.GetEnvironmentVariable("EXPECT_SCALAR_HEX")=="1")
     Check(!Ssse3.IsSupported && !AdvSimd.Arm64.IsSupported,"Hardware intrinsics were not disabled");
 
+// Verify real public command builders against the pre-optimization format.
+static byte[] OldPeek(string prefix, ulong offset, int count, int width, bool crlf)
+{
+    string command = width == 8
+        ? $"{prefix} 0x{offset:X8} {count}"
+        : $"{prefix} 0x{offset:X16} {count}";
+    if(crlf) command += "\r\n";
+    return Encoding.ASCII.GetBytes(command);
+}
+int commandCases=0;
+foreach(ulong address in new ulong[]{0,1,0xABCDEF, uint.MaxValue, 0x100000000, ulong.MaxValue})
+foreach(int size in new[]{int.MinValue,-1,0,1,8,344,448,32768,1048576,int.MaxValue})
+foreach(bool crlf in new[]{false,true})
+{
+    Check(SwitchCommand.PeekAbsolute(address,size,crlf).SequenceEqual(OldPeek("peekAbsolute",address,size,16,crlf)),"Absolute peek wire changed");
+    Check(SwitchCommand.PeekMain(address,size,crlf).SequenceEqual(OldPeek("peekMain",address,size,16,crlf)),"Main peek wire changed");
+    Check(SwitchCommand.Peek((uint)address,size,crlf).SequenceEqual(OldPeek("peek",(uint)address,size,8,crlf)),"Heap peek wire changed");
+    commandCases+=3;
+}
+var allBytes=Enumerable.Range(0,256).Select(i=>(byte)i).ToArray();
+string oldHex=string.Concat(allBytes.Select(x=>$"{x:X2}"));
+Check(Encoding.ASCII.GetString(SwitchCommand.PokeAbsolute(0x1234,allBytes))==$"pokeAbsolute 0x{0x1234UL:X16} 0x{oldHex}\r\n","Poke HEX changed");
+Check(Encoding.ASCII.GetString(SwitchCommand.PointerPoke(new long[]{1,-2},allBytes,false))==$"pointerPoke 0x{oldHex} 1 -2","Pointer poke HEX changed");
+var firstCommand=SwitchCommand.PeekAbsolute(0,8);
+firstCommand[0]=0;
+Check(SwitchCommand.PeekAbsolute(0,8)[0]==(byte)'p',"Command arrays are not independently owned");
+const int commandRepeats=100000;
+Func<int,byte[]> oldCommand=i=>OldPeek("peekAbsolute",(ulong)i,344,16,true);
+Func<int,byte[]> newCommand=i=>SwitchCommand.PeekAbsolute((ulong)i,344);
+(long bytes,double elapsed) CommandMeasure(Func<int,byte[]> build)
+{
+    for(int i=0;i<4096;i++) GC.KeepAlive(build(i));
+    var watch=new Stopwatch();
+    long start=GC.GetAllocatedBytesForCurrentThread();
+    watch.Start();
+    for(int i=0;i<commandRepeats;i++) GC.KeepAlive(build(i));
+    watch.Stop();
+    return (GC.GetAllocatedBytesForCurrentThread()-start,watch.Elapsed.TotalMilliseconds);
+}
+var oldCommands=CommandMeasure(oldCommand);
+var newCommands=CommandMeasure(newCommand);
+Check(newCommands.bytes<oldCommands.bytes,"Command builder allocation reduction missing");
+Console.WriteLine($"Command parity: {commandCases} read cases plus write HEX and ownership passed.");
+Console.WriteLine($"Command build {commandRepeats} requests: old {oldCommands.bytes} B / {oldCommands.elapsed:F3} ms, direct {newCommands.bytes} B / {newCommands.elapsed:F3} ms.");
+if(args.Length==1)
+{
+    string file=Path.GetFullPath(args[0]);
+    Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+    File.WriteAllText(file+".commands.json",JsonSerializer.Serialize(new{commandCases,commandRepeats,oldBytes=oldCommands.bytes,newBytes=newCommands.bytes,oldMs=oldCommands.elapsed,newMs=newCommands.elapsed},new JsonSerializerOptions{WriteIndented=true}));
+}
+
 // Isolate the allocation cost of the old intermediate decoded arrays versus
 // the new direct-destination algorithm. Both use the same runtime decoder.
 // This is not the full socket/async allocation count.
