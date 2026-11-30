@@ -146,3 +146,5 @@ foreach (int phase in Enumerable.Range(0,4))
 Console.WriteLine("USB async frame fixture: six failure paths, pre-cancel, four in-flight cancellation phases, no replay and gate ownership passed (simulated only).");
 
 await TransferLifetimeTests.Run();
+
+await DeviceHandleLeaseTests.Run();

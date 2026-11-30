@@ -200,6 +200,13 @@ jobs:
         run: |
           set -euo pipefail
           dotnet run --project tests/LegacyProtocol/LegacyProtocol.csproj -c Release --no-build -- reports/tcp-scalar-loopback.json | tee reports/tcp-scalar.log
+      - name: Native libusb API and ABI smoke (no attached device)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y libusb-1.0-0-dev pkg-config
+          clang -std=gnu11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined tests/usb-native-api-smoke.c $(pkg-config --cflags --libs libusb-1.0) -o /tmp/usb-native-api-smoke
+          timeout 30s /tmp/usb-native-api-smoke | tee reports/usb-native-api-smoke.log
       - name: USB native async API audit and simulated frame lifecycle
         shell: bash
         run: |

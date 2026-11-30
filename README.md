@@ -150,6 +150,10 @@ Verified release files are uploaded as an Actions artifact before attempting pre
 
 The pinned package informational version is 3.0.224+a89bc81569. Public ReadAsync/WriteAsync APIs exist, but source at that revision exposes ownership concerns: on SubmitTransfer error the dictionary entry and native transfer are not explicitly removed/freed; completion is published before unpin/free. The test-only lifetime model uses simulated driver status and real managed pin/unmanaged scratch ownership to verify cleanup-before-publication, failed submission, cancellation outcomes, duplicate completion and races. It is not a replacement native driver and cannot prove LibUsbDotNet is safe. Production transport remains synchronous; no use of the affected API until a safe adapter/dependency and physical validation are established.
 
+### Native USB API smoke and handle leases
+
+Linux CI compiles against the system libusb headers and runs a no-device native smoke test: version/ABI offsets, allocation/free, cancellation of unsubmitted transfers (NOT_FOUND), and bounded event processing with device discovery disabled. No hardware is opened, claimed or submitted to. It validates the installed Linux library, not Windows or the NuGet native runtime. A separate test-only SafeHandle lease model retains native handle references during an outstanding transfer, tests exactly-once release and close/completion races. SafeHandle ownership does not replace interface/context shutdown serialization. Cancellation of a successfully submitted native transfer still requires the terminal callback; do not free it on cancel return. The production USB path is unchanged.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.
