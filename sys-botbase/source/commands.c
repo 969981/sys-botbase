@@ -6,6 +6,7 @@
 #include <math.h>
 #include "commands.h"
 #include "util.h"
+#include "legacy_hex.h"
 
 
 //Controller:
@@ -300,9 +301,8 @@ static void sendReadData(u8* data, u64 size)
         USBResponse result = { .size = size, .data = data };
         sendUsbResponse(result);
     } else {
-        for (u64 i = 0; i < size; i++)
-            printf("%02X", data[i]);
-        printf("\n");
+        if (legacy_hex_write(stdout, data, (size_t)size))
+            fputc('\n', stdout);
     }
 }
 
@@ -354,9 +354,10 @@ void peekInfinite(u64 offset, u64 size)
             sendReadFailure();
             return;
         }
-        if (!usb) {
-            for (u64 i = 0; i < chunk; i++)
-                printf("%02X", out[i]);
+        if (!usb && !legacy_hex_write(stdout, out, (size_t)chunk)) {
+            detach();
+            free(out);
+            return;
         }
         fetched += chunk;
     }

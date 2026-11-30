@@ -110,6 +110,14 @@ jobs:
           mkdir -p reports
           clang -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g -I sys-botbase/source tests/legacy-frame-test.c sys-botbase/source/args.c -o /tmp/legacy-frame-test
           /tmp/legacy-frame-test | tee reports/firmware-host-tests.txt
+      - name: Firmware HEX byte equivalence and host benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang -std=gnu11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -I sys-botbase/source tests/legacy-hex-test.c -o /tmp/legacy-hex-test
+          /tmp/legacy-hex-test | tee reports/firmware-hex-tests.txt
+          clang -std=gnu11 -O2 -Wall -Wextra -Werror -I sys-botbase/source tests/legacy-hex-test.c -o /tmp/legacy-hex-bench
+          /tmp/legacy-hex-bench | tee reports/firmware-hex-benchmark.txt
       - name: DLL TCP loopback tests and benchmark
         shell: bash
         run: |
@@ -123,9 +131,39 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  api-compat:
+    name: Pinned DLL public API baseline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 54a4bbdd3d1aeb39e6b3cfa278320d051ae7abfd
+          path: baseline-api
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build baseline and compare reflection surface
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          dotnet build baseline-api/SysBot.Base/SysBot.Base.csproj -c Release -p:CopyLocalLockFileAssemblies=true -o "$RUNNER_TEMP/baseline-dll"
+          dotnet build SysBot.Base/SysBot.Base.csproj -c Release -p:CopyLocalLockFileAssemblies=true -o "$RUNNER_TEMP/candidate-dll"
+          dotnet run --project tests/ApiCompatibility/ApiCompatibility.csproj -c Release -- "$RUNNER_TEMP/baseline-dll/SysBot.Base.dll" "$RUNNER_TEMP/candidate-dll/SysBot.Base.dll" | tee reports/dll-api-baseline.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usb-develop-api-report
+          path: reports/
+          if-no-files-found: warn
+
   bundle:
     name: Verify and bundle firmware + DLL
-    needs: [firmware, dll, protocol-tests]
+    needs: [firmware, dll, protocol-tests, api-compat]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
