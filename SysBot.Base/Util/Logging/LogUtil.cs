@@ -243,6 +243,9 @@ public static class LogUtil
             }
             catch { }
         }
+#if ACNH_LEGACY
+        LastLogged = DateTime.Now;
+#endif
     }
 
     internal static void LogInfoCore(string identity, string message)
@@ -280,9 +283,6 @@ public static class LogUtil
             }
             catch { }
         }
-#if ACNH_LEGACY
-        LastLogged = DateTime.Now;
-#endif
 #if ACNH_LEGACY
         LastLogged = DateTime.Now;
 #endif
