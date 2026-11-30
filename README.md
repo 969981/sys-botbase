@@ -80,6 +80,10 @@ The enhanced DLL exposes `GetFirmwarePerformanceAsync(stage, token)` and `GetFir
 
 `pointerPeek` and `pointerPeekMulti` use one command-scoped debug handle for all dereferences and final payload reads. The multi parser validates the complete batch before process attachment (up to the existing 40 chains). Chain order, signed jumps, final non-dereferenced offset, response framing and full-response allocation are unchanged. The active PID is checked after base discovery and again after chain resolution; the handle stays bound to the original process. No across-command caching, automatic retries, or writes are introduced. Pointer address-only queries and pointer writes are unchanged. A failed chain aborts the full batch with the legacy empty-read response. Host fixtures verify address arithmetic, not live process behavior.
 
+### Selective identity queries
+
+`getMainNsoBase`, `getHeapBase`, `getTitleID`, `getTitleVersion`, and `getBuildID` now request only the necessary field, with the original attach/main-module validity gate and a fresh active PID recheck. Build ID and base come from the same loader module result. No cross-request cache; full metadata callers and all command response formatting remain as before (including historical USB Build ID length and missing-module behavior). Version query still uses the existing NS implementation. Host tests validate the field selection plan and module selection rule; device IPC timing and compatibility remain unmeasured.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

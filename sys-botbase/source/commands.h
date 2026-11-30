@@ -1,6 +1,7 @@
 #include <switch.h>
 #include <time.h>
 #include "pointer_read.h"
+#include "metadata_query.h"
 #define TOUCHPOLLMIN 15000000L // touch screen polling rate seems to be 15ms (no idea how to change)
 
 extern Handle debughandle;
@@ -61,6 +62,7 @@ u64 GetTitleVersion(u64 pid);
 u64 getoutsize(NsApplicationControlData* buf);
 void getBuildID(MetaData* meta, u64 pid);
 MetaData getMetaData(void);
+MetaData getMetaDataSelected(MetadataQuery query);
 bool getIsProgramOpen(u64 id);
 
 void poke(u64 offset, u64 size, u8* val);

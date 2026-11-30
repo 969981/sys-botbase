@@ -594,7 +594,7 @@ int argmain(int argc, char** argv)
     }
 
     if (!strcmp(argv[0], "getTitleID")) {
-        MetaData meta = getMetaData();
+        MetaData meta = getMetaDataSelected(META_QUERY_TITLE);
         if (meta.main_nso_base == 0)
         {
             if (!usb)
@@ -612,7 +612,7 @@ int argmain(int argc, char** argv)
     }
 
     if (!strcmp(argv[0], "getTitleVersion")) {
-        MetaData meta = getMetaData();
+        MetaData meta = getMetaDataSelected(META_QUERY_VERSION);
         if (meta.main_nso_base == 0)
         {
             if (!usb)
@@ -646,7 +646,7 @@ int argmain(int argc, char** argv)
     }
 
     if (!strcmp(argv[0], "getMainNsoBase")) {
-        MetaData meta = getMetaData();
+        MetaData meta = getMetaDataSelected(META_QUERY_MAIN);
         if (meta.main_nso_base == 0)
         {
             if (!usb)
@@ -664,7 +664,7 @@ int argmain(int argc, char** argv)
     }
 
     if (!strcmp(argv[0], "getBuildID")) {
-        MetaData meta = getMetaData();
+        MetaData meta = getMetaDataSelected(META_QUERY_BUILD);
         if (meta.main_nso_base == 0)
         {
             if (!usb)
@@ -683,7 +683,7 @@ int argmain(int argc, char** argv)
     }
 
     if (!strcmp(argv[0], "getHeapBase")) {
-        MetaData meta = getMetaData();
+        MetaData meta = getMetaDataSelected(META_QUERY_HEAP);
         if (meta.main_nso_base == 0)
         {
             if (!usb)

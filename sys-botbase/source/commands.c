@@ -74,24 +74,23 @@ void attach(void)
     attachProcess(pid);
 }
 
-u64 getMainNsoBase(u64 pid) {
+static bool getMainModule(u64 pid,LoaderModuleInfo* module)
+{
     LoaderModuleInfo proc_modules[2];
-    s32 numModules = 0;
-    Result rc = ldrDmntGetProcessModuleInfo(pid, proc_modules, 2, &numModules);
-    if (R_FAILED(rc) || numModules <= 0) {
-        if (debugResultCodes)
-            printf("ldrDmntGetProcessModuleInfo: %d\n", rc);
-        return 0;
+    s32 numModules=0;
+    Result rc=ldrDmntGetProcessModuleInfo(pid,proc_modules,2,&numModules);
+    int index=metadata_main_module_index(numModules);
+    if(R_FAILED(rc)||index<0) {
+        if(debugResultCodes) printf("ldrDmntGetProcessModuleInfo: %d\n",rc);
+        return false;
     }
+    *module=proc_modules[index];
+    return true;
+}
 
-    LoaderModuleInfo* proc_module = 0;
-    if (numModules == 2) {
-        proc_module = &proc_modules[1];
-    }
-    else {
-        proc_module = &proc_modules[0];
-    }
-    return proc_module->base_address;
+u64 getMainNsoBase(u64 pid) {
+    LoaderModuleInfo module;
+    return getMainModule(pid,&module)?module.base_address:0;
 }
 
 u64 getHeapBase(Handle handle) {
@@ -155,25 +154,13 @@ u64 getoutsize(NsApplicationControlData* buf) {
     return outsize;
 }
 
-void getBuildID(MetaData* meta, u64 pid) {
-    LoaderModuleInfo proc_modules[2];
-    s32 numModules = 0;
-    Result rc = ldrDmntGetProcessModuleInfo(pid, proc_modules, 2, &numModules);
-    if (R_FAILED(rc) || numModules <= 0) {
-        if (debugResultCodes)
-            printf("ldrDmntGetProcessModuleInfo: %d\n", rc);
-        memset(meta->buildID, 0, 0x20);
+void getBuildID(MetaData* meta,u64 pid) {
+    LoaderModuleInfo module;
+    if(!getMainModule(pid,&module)) {
+        memset(meta->buildID,0,sizeof(meta->buildID));
         return;
     }
-
-    LoaderModuleInfo* proc_module = 0;
-    if (numModules == 2) {
-        proc_module = &proc_modules[1];
-    }
-    else {
-        proc_module = &proc_modules[0];
-    }
-    memcpy(meta->buildID, proc_module->build_id, 0x20);
+    memcpy(meta->buildID,module.build_id,sizeof(meta->buildID));
 }
 
 MetaData getMetaData() {
@@ -202,6 +189,38 @@ MetaData getMetaData() {
 
     detach();
     perf_end(perf_command_active,PERF_METADATA,start,0,false);
+    return meta;
+}
+
+// Explicit identity queries share one module lookup and fetch only their
+// requested fields. Keep the existing debug attach and main-base gate;
+// do not use cached process/module information across requests.
+MetaData getMetaDataSelected(MetadataQuery query)
+{
+    MetaData meta={0};
+    MetadataPlan plan;
+    if(!metadata_query_plan(query,&plan)) return meta;
+    uint64_t start=perf_start(perf_command_active);
+    u64 pid=0,current=0;
+    bool ok=false;
+    LoaderModuleInfo module;
+    Result rc=pmdmntGetApplicationProcessId(&pid);
+    if(R_FAILED(rc)) {
+        if(debugResultCodes) printf("pmdmntGetApplicationProcessId: %d\n",rc);
+        goto done;
+    }
+    if(!pid || !attachProcess(pid)) goto done;
+    if(!getMainModule(pid,&module) || module.base_address==0) goto done;
+    meta.main_nso_base=module.base_address;
+    if(plan.heap) meta.heap_base=getHeapBase(debughandle);
+    if(plan.title) meta.titleID=getTitleId(pid);
+    if(plan.version) meta.titleVersion=GetTitleVersion(pid);
+    if(plan.build) memcpy(meta.buildID,module.build_id,sizeof(meta.buildID));
+    ok=R_SUCCEEDED(pmdmntGetApplicationProcessId(&current)) && current==pid;
+done:
+    detach();
+    if(!ok) memset(&meta,0,sizeof(meta));
+    perf_end(perf_command_active,PERF_METADATA,start,0,!ok);
     return meta;
 }
 

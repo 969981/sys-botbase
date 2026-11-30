@@ -8,6 +8,7 @@
 #include "performance_metrics.h"
 #include "relative_read.h"
 #include "pointer_read.h"
+#include "metadata_query.h"
 #include <signal.h>
 #include "args.h"
 
@@ -214,6 +215,24 @@ static void test_pointer_read(void)
     assert(!pointer_add_signed(UINT64_MAX,1,&result));
     puts("Pointer read resolver: positive/negative jumps, final offset, null/failure and overflow passed (host only).");
 }
+static void test_metadata_query(void)
+{
+    for(int i=0;i<META_QUERY_COUNT;i++) {
+        MetadataPlan p={0};
+        assert(metadata_query_plan((MetadataQuery)i,&p));
+        assert(p.heap==(i==META_QUERY_HEAP));
+        assert(p.title==(i==META_QUERY_TITLE));
+        assert(p.version==(i==META_QUERY_VERSION));
+        assert(p.build==(i==META_QUERY_BUILD));
+    }
+    MetadataPlan p={0};
+    assert(!metadata_query_plan((MetadataQuery)-1,&p));
+    assert(!metadata_query_plan(META_QUERY_COUNT,&p));
+    assert(!metadata_query_plan(META_QUERY_MAIN,NULL));
+    assert(metadata_main_module_index(-1)==-1 && metadata_main_module_index(0)==-1);
+    assert(metadata_main_module_index(1)==0 && metadata_main_module_index(2)==1 && metadata_main_module_index(3)==0);
+    puts("Metadata query plan: 5 selective paths, legacy module selection and invalid query passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -223,6 +242,7 @@ int main(void)
     test_performance_metrics();
     test_relative_read_ranges();
     test_pointer_read();
+    test_metadata_query();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);
