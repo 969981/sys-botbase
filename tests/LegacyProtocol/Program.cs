@@ -19,6 +19,50 @@ static byte[] Expected(ulong address, int length)
 if(Environment.GetEnvironmentVariable("EXPECT_SCALAR_HEX")=="1")
     Check(!Ssse3.IsSupported && !AdvSimd.Arm64.IsSupported,"Hardware intrinsics were not disabled");
 
+// Exercise the public configuration without opening a USB device, and the
+// exact linked pure planner used by the real native read loop.
+var usbPolicy=new SwitchUSBAsync(1);
+Check(usbPolicy.ReadTransferSizeOverride is null,"USB default changed");
+foreach(int cap in new[]{4096,8192,16384,32768,65536,131072})
+{
+    usbPolicy.ReadTransferSizeOverride=cap;
+    Check(usbPolicy.ReadTransferSizeOverride==cap,"USB cap not stored");
+    foreach(int total in new[]{0,1,344,448,4095,4096,4097,32769,131072})
+    {
+        int offset=0,calls=0;
+        while(offset<total)
+        {
+            int want=UsbPayloadReadPlan.Next(total,offset,cap);
+            Check(want>0&&want<=cap&&want<=total-offset,"Invalid USB planned size");
+            offset=UsbPayloadReadPlan.Advance(offset,want,want);
+            calls++;
+        }
+        Check(offset==total&&calls==(total+cap-1)/cap,"USB exact chunk count");
+    }
+    int shortOffset=0;
+    while(shortOffset<131073)
+    {
+        int want=UsbPayloadReadPlan.Next(131073,shortOffset,cap);
+        shortOffset=UsbPayloadReadPlan.Advance(shortOffset,want,Math.Max(1,want/2));
+    }
+    Check(shortOffset==131073,"USB short progress mismatch");
+}
+foreach(int bad in new[]{int.MinValue,-1,0,1,4095,4097,262144,int.MaxValue})
+{
+    bool rejected=false;
+    try{usbPolicy.ReadTransferSizeOverride=bad;}catch(ArgumentOutOfRangeException){rejected=true;}
+    Check(rejected&&usbPolicy.ReadTransferSizeOverride==131072,"Invalid USB override accepted");
+}
+foreach(int bad in new[]{-1,0,4097})
+{
+    bool rejected=false;
+    try{UsbPayloadReadPlan.Advance(0,4096,bad);}catch(IOException){rejected=true;}
+    Check(rejected,"Invalid USB progress accepted");
+}
+usbPolicy.ReadTransferSizeOverride=null;
+Check(usbPolicy.ReadTransferSizeOverride is null,"USB default reset failed");
+Console.WriteLine("USB host payload policy: six caps, 54 exact chunk plans, short progress, invalid sizes and default reset passed (no physical USB).");
+
 // Verify real public command builders against the pre-optimization format.
 static byte[] OldPeek(string prefix, ulong offset, int count, int width, bool crlf)
 {

@@ -21,6 +21,7 @@ public abstract class SwitchUSB : IConsoleConnection
     private UsbEndpointWriter? writer;
     private const int MaxResponseBytes = 64 * 1024 * 1024;
     private int _readDelayMilliseconds = 1;
+    private int _readTransferSizeOverride;
 
     /// <summary>Artificial pacing before USB header and each payload read.
     /// Default 1 preserves legacy timing. Zero removes sleeps, not I/O deadlines.
@@ -32,6 +33,20 @@ public abstract class SwitchUSB : IConsoleConnection
         {
             if (value is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(value));
             Volatile.Write(ref _readDelayMilliseconds, value);
+        }
+    }
+
+    /// <summary>Experimental host USB payload request cap. Null preserves
+    /// LibUsbDotNet's default. Explicit sizes are 4/8/16/32/64/128 KiB.
+    /// Set while idle and validate on the physical device. No firmware negotiation.</summary>
+    public int? ReadTransferSizeOverride
+    {
+        get { int size=Volatile.Read(ref _readTransferSizeOverride); return size==0?null:size; }
+        set
+        {
+            if(value.HasValue&&!UsbPayloadReadPlan.IsSupportedOverride(value.Value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            Volatile.Write(ref _readTransferSizeOverride,value??0);
         }
     }
 
@@ -155,17 +170,17 @@ public abstract class SwitchUSB : IConsoleConnection
         return size;
     }
 
-    private static void ReadResponsePayload(UsbEndpointReader endpoint,Span<byte> buffer,int readDelay)
+    private static void ReadResponsePayload(UsbEndpointReader endpoint,Span<byte> buffer,int readDelay,int cap)
     {
         int offset=0;
         while(offset<buffer.Length)
         {
             if(readDelay!=0) Thread.Sleep(readDelay);
-            int want=Math.Min(UsbEndpointReader.DefReadBufferSize,buffer.Length-offset);
+            int want=UsbPayloadReadPlan.Next(buffer.Length,offset,cap);
             var ec=endpoint.Read(buffer,offset,want,5000,out int n);
-            if(ec!=Error.Success||n<=0||n>want)
+            if(ec!=Error.Success)
                 throw new IOException($"USB payload failed: {ec}, {n}/{want}.");
-            offset+=n;
+            offset=UsbPayloadReadPlan.Advance(offset,want,n);
         }
     }
 
@@ -176,10 +191,11 @@ public abstract class SwitchUSB : IConsoleConnection
             try
             {
                 int delay=ReadDelayMilliseconds;
+                int cap=ReadTransferSizeOverride??UsbEndpointReader.DefReadBufferSize;
                 var endpoint=reader??throw new IOException("USB device not connected.");
                 int size=ReadResponseHeader(endpoint,delay);
                 var buffer=new byte[size];
-                ReadResponsePayload(endpoint,buffer,delay);
+                ReadResponsePayload(endpoint,buffer,delay,cap);
                 return buffer;
             }
             catch { Disconnect(); throw; }
@@ -193,10 +209,11 @@ public abstract class SwitchUSB : IConsoleConnection
         try
         {
             int delay=ReadDelayMilliseconds;
+                int cap=ReadTransferSizeOverride??UsbEndpointReader.DefReadBufferSize;
             var endpoint=reader??throw new IOException("USB device not connected.");
             int size=ReadResponseHeader(endpoint,delay);
             if(size>destination.Length) throw new IOException("USB response exceeds destination; reconnect required.");
-            ReadResponsePayload(endpoint,destination.AsSpan(0,size),delay);
+            ReadResponsePayload(endpoint,destination.AsSpan(0,size),delay,cap);
             return size;
         }
         catch { Disconnect(); throw; }

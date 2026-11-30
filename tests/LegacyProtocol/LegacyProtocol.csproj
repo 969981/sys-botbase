@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../SysBot.Base/SysBot.Base.csproj" />
+    <Compile Include="../../SysBot.Base/Connection/Switch/USB/UsbPayloadReadPlan.cs" Link="UsbPayloadReadPlan.cs" />
   </ItemGroup>
 </Project>

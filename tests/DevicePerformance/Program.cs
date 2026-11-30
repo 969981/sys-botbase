@@ -9,7 +9,7 @@ using SysBot.Base;
 if(args.Length==0 || args[0]=="--help")
 {
     Console.WriteLine("DevicePerformance wifi IP PORT legacy|fast FIRMWARE_LABEL COUNT REPORT [HEX_ADDRESS SIZE [large]] [--metrics|--metrics-extended]");
-    Console.WriteLine("DevicePerformance usb PORT legacy|fast FIRMWARE_LABEL COUNT REPORT [HEX_ADDRESS SIZE] [--metrics|--metrics-extended]");
+    Console.WriteLine("DevicePerformance usb PORT legacy|fast FIRMWARE_LABEL COUNT REPORT [HEX_ADDRESS SIZE] [--usb-chunk=BYTES] [--metrics|--metrics-extended]");
     Console.WriteLine("DevicePerformance --self-test REPORT_DIRECTORY");
     Console.WriteLine("Default: getVersion only. Optional explicit readable address enables read-only memory benchmark; no writes or configuration commands. Stop other bot clients before running. FIRMWARE_LABEL is operator supplied, not detected.");
     return;
@@ -23,9 +23,16 @@ if(args[0]=="--self-test")
 bool extendedMetrics=args[^1]=="--metrics-extended";
 bool metrics=extendedMetrics||args[^1]=="--metrics";
 if(metrics) args=args[..^1];
+int? usbChunk=null;
+if(args.Length>0&&args[^1].StartsWith("--usb-chunk=",StringComparison.Ordinal))
+{
+    usbChunk=int.Parse(args[^1]["--usb-chunk=".Length..],CultureInfo.InvariantCulture);
+    args=args[..^1];
+}
 if(args.Length==0) throw new ArgumentException("See --help.");
 if(args[0]!="wifi" && args[0]!="usb") throw new ArgumentException("Expected wifi or usb.");
 bool wifi=args[0]=="wifi";
+if(wifi&&usbChunk.HasValue) throw new ArgumentException("--usb-chunk is USB-only.");
 int first=wifi?3:2;
 if(args.Length<first+4 || args.Length>first+7) throw new ArgumentException("See --help.");
 string? ip=wifi?args[1]:null;
@@ -67,6 +74,7 @@ else
 {
     var client=new SwitchUSBAsync(port);
     client.ApplyPerformanceProfile(profile);
+    client.ReadTransferSizeOverride=usbChunk;
     await Run(client,client.Connect,client.Disconnect,"usb",profile,firmware,false,count,address,size,report,null,false,metrics,extendedMetrics);
 }
 
@@ -142,6 +150,7 @@ static async Task Run(ISwitchConnectionAsync client,Action connect,Action discon
     var result=new{
         scope=simulated?"local fixture; not hardware":"operator-run device probe; no device CPU/temperature measurements",
         transport,hostProfile=profile.ToString(),firmwareLabel=firmware,firmwareLabelVerified=false,
+        usbPayloadChunkOverride=client is SwitchUSB usbClient?usbClient.ReadTransferSizeOverride:null,
         version,largeReads=large,operation=address.HasValue?"read-memory":"getVersion",readBytes=address.HasValue?size:0,
         requested=count,completed,warmup,errors=failure is null?0:1,error=failure?.Message,elapsedSeconds=elapsed,
         operationsPerSecond=elapsed>0?completed/elapsed:0,
