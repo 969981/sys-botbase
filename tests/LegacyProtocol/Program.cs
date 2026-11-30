@@ -21,12 +21,12 @@ if(Environment.GetEnvironmentVariable("EXPECT_SCALAR_HEX")=="1")
 
 // Exercise the public configuration without opening a USB device, and the
 // exact linked pure planner used by the real native read loop.
-var usbPolicy=new SwitchUSBAsync(1);
-Check(usbPolicy.ReadTransferSizeOverride is null,"USB default changed");
+var usbChunkPolicy=new SwitchUSBAsync(1);
+Check(usbChunkPolicy.ReadTransferSizeOverride is null,"USB default changed");
 foreach(int cap in new[]{4096,8192,16384,32768,65536,131072})
 {
-    usbPolicy.ReadTransferSizeOverride=cap;
-    Check(usbPolicy.ReadTransferSizeOverride==cap,"USB cap not stored");
+    usbChunkPolicy.ReadTransferSizeOverride=cap;
+    Check(usbChunkPolicy.ReadTransferSizeOverride==cap,"USB cap not stored");
     foreach(int total in new[]{0,1,344,448,4095,4096,4097,32769,131072})
     {
         int offset=0,calls=0;
@@ -50,8 +50,8 @@ foreach(int cap in new[]{4096,8192,16384,32768,65536,131072})
 foreach(int bad in new[]{int.MinValue,-1,0,1,4095,4097,262144,int.MaxValue})
 {
     bool rejected=false;
-    try{usbPolicy.ReadTransferSizeOverride=bad;}catch(ArgumentOutOfRangeException){rejected=true;}
-    Check(rejected&&usbPolicy.ReadTransferSizeOverride==131072,"Invalid USB override accepted");
+    try{usbChunkPolicy.ReadTransferSizeOverride=bad;}catch(ArgumentOutOfRangeException){rejected=true;}
+    Check(rejected&&usbChunkPolicy.ReadTransferSizeOverride==131072,"Invalid USB override accepted");
 }
 foreach(int bad in new[]{-1,0,4097})
 {
@@ -59,8 +59,8 @@ foreach(int bad in new[]{-1,0,4097})
     try{UsbPayloadReadPlan.Advance(0,4096,bad);}catch(IOException){rejected=true;}
     Check(rejected,"Invalid USB progress accepted");
 }
-usbPolicy.ReadTransferSizeOverride=null;
-Check(usbPolicy.ReadTransferSizeOverride is null,"USB default reset failed");
+usbChunkPolicy.ReadTransferSizeOverride=null;
+Check(usbChunkPolicy.ReadTransferSizeOverride is null,"USB default reset failed");
 Console.WriteLine("USB host payload policy: six caps, 54 exact chunk plans, short progress, invalid sizes and default reset passed (no physical USB).");
 
 // Verify real public command builders against the pre-optimization format.
