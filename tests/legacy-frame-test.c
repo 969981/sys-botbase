@@ -6,6 +6,7 @@
 #include "legacy_socket.h"
 #include "performance_profile.h"
 #include "performance_metrics.h"
+#include "relative_read.h"
 #include <signal.h>
 #include "args.h"
 
@@ -152,6 +153,24 @@ static void test_performance_metrics(void)
     assert(!performance_parse(duplicate,strlen(duplicate),&p) && !p.metrics);
     puts("Firmware metrics: 11 stages, accumulation, saturation and default-off config passed (host only).");
 }
+static void test_relative_read_ranges(void)
+{
+    uint64_t offsets[]={8,0,16},sizes[]={8,344,448};
+    assert(relative_read_resolve(0x1000,offsets,sizes,3));
+    assert(offsets[0]==0x1008 && offsets[1]==0x1000 && offsets[2]==0x1010);
+    uint64_t bad[]={1,UINT64_MAX},lengths[]={1,1};
+    assert(!relative_read_resolve(0x1000,bad,lengths,2));
+    assert(bad[0]==1 && bad[1]==UINT64_MAX);
+    uint64_t end[]={UINT64_MAX-0x1000},size[]={1};
+    assert(!relative_read_resolve(0x1000,end,size,1));
+    assert(end[0]==UINT64_MAX-0x1000);
+    assert(!relative_read_resolve(0,offsets,sizes,3));
+    assert(!relative_read_resolve(1,offsets,sizes,0));
+    assert(!relative_read_resolve(1,NULL,sizes,3));
+    uint64_t zero[]={UINT64_MAX-1},empty[]={0};
+    assert(relative_read_resolve(1,zero,empty,1) && zero[0]==UINT64_MAX);
+    puts("Relative read ranges: order, overflow, no partial mutation and empty range passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -159,6 +178,7 @@ int main(void)
     test_async_reply_owner();
     test_performance_profile();
     test_performance_metrics();
+    test_relative_read_ranges();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);

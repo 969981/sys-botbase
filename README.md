@@ -72,6 +72,10 @@ Stages: command, rx, lock, attach, detach, metadata, read, hex, flush, usbtx, sl
 
 The enhanced DLL exposes `GetFirmwarePerformanceAsync(stage, token)` and `GetFirmwarePerformanceSnapshotAsync(token)` on the async connection interface, with explicit supported concrete TCP/USB transports. No calls occur by default. DevicePerformance supports a final `--metrics` argument for P1-capable firmware with Metrics=true. Do not use it on unsupported firmware: the legacy protocol has no capability negotiation, and a timeout may require reconnect. The tool queries all 11 stages after warmup and after the measured loop. JSON contains raw snapshots and deltas; since-boot maxima are not interval maxima. Metrics are cumulative, non-atomic, and overlapping. Use a dedicated client and reboot before a controlled comparison. Counter reset, disabled, malformed or saturated metrics fail the requested metrics test rather than fabricating numbers.
 
+### Relative read lifecycle
+
+`peek`, `peekMain`, `peekMulti`, and `peekMainMulti` resolve the base and execute the read with one command-scoped debug handle. They do not fetch title version or build ID. A fresh active PID is resolved each time and rechecked after base discovery. The legacy requirement for a valid main module is retained even for heap reads; zero/invalid base and overflowing ranges fail with the existing empty-read response (LF or zero USB length). No cached handles or bases across requests. Absolute reads, pointer chains, writes and explicit identity queries retain their existing paths. The metadata metric now includes lightweight base discovery in addition to explicit full metadata queries; compare by command type. Hardware timing and process-switch races remain to be validated.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

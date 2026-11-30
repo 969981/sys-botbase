@@ -252,17 +252,9 @@ int argmain(int argc, char** argv)
         if (argc != 3)
             return 0;
 
-        MetaData meta = getMetaData();
-        if (meta.main_nso_base == 0)
-        {
-            printf("\n");
-            return 0;
-        }
-
         u64 offset = parseStringToInt(argv[1]);
         u64 size = parseStringToInt(argv[2]);
-        if (offset > UINT64_MAX - meta.heap_base) sendReadFailure();
-        else peekInfinite(meta.heap_base + offset, size);
+        peekRelative(offset, size, false);
     }
 
     if (!strcmp(argv[0], "peekMulti"))
@@ -270,26 +262,16 @@ int argmain(int argc, char** argv)
         if (argc < 3 || argc % 2 == 0)
             return 0;
 
-        MetaData meta = getMetaData();
-        if (meta.main_nso_base == 0)
-        {
-            printf("\n");
-            return 0;
-        }
-
         u64 itemCount = (argc - 1) / 2;
         u64 offsets[itemCount];
         u64 sizes[itemCount];
-
-        for (int i = 0; i < itemCount; ++i)
-        {
-            u64 relative = parseStringToInt(argv[(i * 2) + 1]);
-            if (relative > UINT64_MAX - meta.heap_base) { sendReadFailure(); return 0; }
-            offsets[i] = meta.heap_base + relative;
+        for (u64 i = 0; i < itemCount; ++i) {
+            offsets[i] = parseStringToInt(argv[(i * 2) + 1]);
             sizes[i] = parseStringToInt(argv[(i * 2) + 2]);
         }
-        peekMulti(offsets, sizes, itemCount);
+        peekRelativeMulti(offsets, sizes, itemCount, false);
     }
+
 
     if (!strcmp(argv[0], "peekAbsolute"))
     {
@@ -323,17 +305,9 @@ int argmain(int argc, char** argv)
         if (argc != 3)
             return 0;
 
-        MetaData meta = getMetaData();
-        if (meta.main_nso_base == 0)
-        {
-            printf("\n");
-            return 0;
-        }
-
         u64 offset = parseStringToInt(argv[1]);
         u64 size = parseStringToInt(argv[2]);
-        if (offset > UINT64_MAX - meta.main_nso_base) sendReadFailure();
-        else peekInfinite(meta.main_nso_base + offset, size);
+        peekRelative(offset, size, true);
     }
 
     if (!strcmp(argv[0], "peekMainMulti"))
@@ -341,25 +315,14 @@ int argmain(int argc, char** argv)
         if (argc < 3 || argc % 2 == 0)
             return 0;
 
-        MetaData meta = getMetaData();
-        if (meta.main_nso_base == 0)
-        {
-            printf("\n");
-            return 0;
-        }
-
         u64 itemCount = (argc - 1) / 2;
         u64 offsets[itemCount];
         u64 sizes[itemCount];
-
-        for (int i = 0; i < itemCount; ++i)
-        {
-            u64 relative = parseStringToInt(argv[(i * 2) + 1]);
-            if (relative > UINT64_MAX - meta.main_nso_base) { sendReadFailure(); return 0; }
-            offsets[i] = meta.main_nso_base + relative;
+        for (u64 i = 0; i < itemCount; ++i) {
+            offsets[i] = parseStringToInt(argv[(i * 2) + 1]);
             sizes[i] = parseStringToInt(argv[(i * 2) + 2]);
         }
-        peekMulti(offsets, sizes, itemCount);
+        peekRelativeMulti(offsets, sizes, itemCount, true);
     }
 
     //poke <address in hex or dec> <data in hex or dec>

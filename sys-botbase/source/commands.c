@@ -8,6 +8,7 @@
 #include "util.h"
 #include "legacy_hex.h"
 #include "performance_metrics.h"
+#include "relative_read.h"
 
 
 //Controller:
@@ -349,19 +350,23 @@ void peek(u64 offset, u64 size)
     free(out);
 }
 
-void peekInfinite(u64 offset, u64 size)
+// Consumes an attached handle if supplied, including validation/allocation errors.
+// Otherwise attaches only after allocating the response buffer as before.
+static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
 {
     if (!validReadRange(offset, size) || (usb && size > UINT32_MAX) || size == 0) {
+        if (alreadyAttached) detach();
         sendReadFailure();
         return;
     }
     // Wi-Fi streams chunks; only USB needs a full response buffer.
     u8* out = malloc(usb ? (size_t)size : (size_t)(size < MAX_LINE_LENGTH ? size : MAX_LINE_LENGTH));
     if (!out) {
+        if (alreadyAttached) detach();
         sendReadFailure();
         return;
     }
-    attach();
+    if (!alreadyAttached) attach();
     u64 fetched = 0;
     while (fetched < size) {
         u64 chunk = size - fetched;
@@ -387,27 +392,30 @@ void peekInfinite(u64 offset, u64 size)
     free(out);
 }
 
-void peekMulti(u64* offset, u64* size, u64 count)
+static void peekMultiCore(u64* offset, u64* size, u64 count, bool alreadyAttached)
 {
     u64 totalSize = 0;
     for (u64 i = 0; i < count; i++) {
         if (!validReadRange(offset[i], size[i]) || size[i] > SIZE_MAX - totalSize) {
+            if (alreadyAttached) detach();
             sendReadFailure();
             return;
         }
         totalSize += size[i];
     }
     if (totalSize == 0 || (usb && totalSize > UINT32_MAX)) {
+        if (alreadyAttached) detach();
         sendReadFailure();
         return;
     }
     u8* out = malloc((size_t)totalSize);
     if (!out) {
+        if (alreadyAttached) detach();
         sendReadFailure();
         return;
     }
     u64 ofs = 0;
-    attach();
+    if (!alreadyAttached) attach();
     for (u64 i = 0; i < count; i++) {
         if (size[i] == 0) continue;
         Result rc = readMem(out + ofs, offset[i], size[i]);
@@ -422,6 +430,65 @@ void peekMulti(u64* offset, u64* size, u64 count)
     detach();
     sendReadData(out, totalSize);
     free(out);
+}
+
+void peekInfinite(u64 offset, u64 size)
+{
+    peekInfiniteCore(offset,size,false);
+}
+
+void peekMulti(u64* offset,u64* size,u64 count)
+{
+    peekMultiCore(offset,size,count,false);
+}
+
+// Resolve a fresh base against the SAME debug handle that will read memory.
+// No cross-command cache. Caller holds freezeMutex. Check the active PID
+// again after base discovery to reject observed process changes.
+static bool beginRelativeRead(bool mainBase,u64* base)
+{
+    uint64_t start=perf_start(perf_command_active);
+    u64 pid=0,current=0;
+    *base=0;
+    bool ok=false;
+    if (R_SUCCEEDED(pmdmntGetApplicationProcessId(&pid)) && pid!=0 && attachProcess(pid)) {
+        // Preserve the original requirement for a valid main module even on heap reads.
+        u64 main=getMainNsoBase(pid);
+        if (main!=0) {
+            *base=mainBase?main:getHeapBase(debughandle);
+            ok=*base!=0 && R_SUCCEEDED(pmdmntGetApplicationProcessId(&current)) && current==pid;
+        }
+    }
+    if (!ok) {
+        detach();
+        *base=0;
+    }
+    perf_end(perf_command_active,PERF_METADATA,start,0,!ok);
+    return ok;
+}
+
+void peekRelative(u64 offset,u64 size,bool mainBase)
+{
+    u64 base=0;
+    if (!beginRelativeRead(mainBase,&base)) { sendReadFailure(); return; }
+    if (!relative_read_resolve(base,&offset,&size,1)) {
+        detach();
+        sendReadFailure();
+        return;
+    }
+    peekInfiniteCore(offset,size,true);
+}
+
+void peekRelativeMulti(u64* offsets,u64* sizes,u64 count,bool mainBase)
+{
+    u64 base=0;
+    if (!beginRelativeRead(mainBase,&base)) { sendReadFailure(); return; }
+    if (!relative_read_resolve(base,offsets,sizes,(size_t)count)) {
+        detach();
+        sendReadFailure();
+        return;
+    }
+    peekMultiCore(offsets,sizes,count,true);
 }
 
 Result readMem(u8* out, u64 offset, u64 size)

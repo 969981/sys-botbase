@@ -67,6 +67,8 @@ void writeMem(u64 offset, u64 size, u8* val);
 void peek(u64 offset, u64 size);
 void peekInfinite(u64 offset, u64 size);
 void peekMulti(u64* offset, u64* size, u64 count);
+void peekRelative(u64 offset,u64 size,bool mainBase);
+void peekRelativeMulti(u64* offsets,u64* sizes,u64 count,bool mainBase);
 Result readMem(u8* out, u64 offset, u64 size);
 void click(HidNpadButton btn);
 void press(HidNpadButton btn);
