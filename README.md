@@ -62,6 +62,14 @@ socket.ApplyPerformanceProfile(PerformanceProfile.Legacy);
 
 The async and sync Wi-Fi extensions enable local TCP_NODELAY and remove artificial read pacing; default chunk limit is unchanged unless explicitly opted into 32 KiB reads. USB extension accepts the profile alone and sets read pacing to 0/1 ms. Neither changes write chunk limits, write pacing, nor sends configuration commands to the console. Firmware and DLL profiles are independent. Standard and ACNH Legacy DLLs remain separate choices. Fast is experimental until real Switch TCP/USB testing; host CI is not device certification.
 
+### Optional firmware metrics
+
+Add `Metrics=true` under `[Performance]` in performance.cfg and reboot. Default is false for both presets. The explicit read-only command `getPerfStats <stage>` returns one ASCII line (TCP LF or USB length-prefixed NUL-terminated ASCII); it is not sent by legacy applications. Use a separate test session, not concurrent with other untagged clients. Format:
+
+`P1 stage enabled tickFrequency count totalTicks maxTicks bytes errors`
+
+Stages: command, rx, lock, attach, detach, metadata, read, hex, flush, usbtx, sleep. Counts are cumulative since boot; query before/after to compare deltas. Stages overlap (command includes nested SVC and HEX/USB output), so do not sum. HEX includes stdio writes; flush is separate and can include actual socket blocking. USB rx measures payload only, not idle header wait. Read bytes are attempted bytes; read errors count failed SVCs. Metadata success means the outer function returned through its normal path, not every inner API succeeded. Command errors are not inferred from legacy response content. Queries exclude command/nested metrics, but may affect rx/lock/flush/sleep. Enabled timing has measurement overhead; no histogram or physical results yet.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

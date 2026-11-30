@@ -5,6 +5,7 @@
 #include "legacy_frame.h"
 #include "legacy_socket.h"
 #include "performance_profile.h"
+#include "performance_metrics.h"
 #include <signal.h>
 #include "args.h"
 
@@ -128,12 +129,36 @@ static void test_performance_profile(void)
     close(fd);
     puts("Performance profiles: 4 valid, 13 invalid, Legacy fallback and TCP_NODELAY passed (host only).");
 }
+static void test_performance_metrics(void)
+{
+    PerfCounter c={0};
+    perf_record(&c,10,8,false);
+    perf_record(&c,20,344,true);
+    perf_record(&c,5,448,false);
+    assert(c.count==3 && c.ticks==35 && c.max_ticks==20 && c.bytes==800 && c.errors==1);
+    perf_record(&c,UINT64_MAX,UINT64_MAX,true);
+    assert(c.count==4 && c.ticks==UINT64_MAX && c.max_ticks==UINT64_MAX && c.bytes==UINT64_MAX && c.errors==2);
+    for(int i=0;i<PERF_STAGE_COUNT;i++) assert(perf_stage_find(perf_stage_name((PerfStage)i))==i);
+    assert(perf_stage_find("unknown")==-1);
+    PerformanceProfile p=performance_fast();
+    assert(!p.metrics);
+    const char* on="Mode=Fast\nMetrics=true";
+    assert(performance_parse(on,strlen(on),&p) && p.metrics);
+    const char* off="Mode=Legacy\nMetrics=false";
+    assert(performance_parse(off,strlen(off),&p) && !p.metrics);
+    const char* bad="Mode=Fast\nMetrics=maybe";
+    assert(!performance_parse(bad,strlen(bad),&p) && !p.metrics && p.sleep_ms==50);
+    const char* duplicate="Mode=Fast\nMetrics=true\nMetrics=false";
+    assert(!performance_parse(duplicate,strlen(duplicate),&p) && !p.metrics);
+    puts("Firmware metrics: 11 stages, accumulation, saturation and default-off config passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
     test_socket_lifecycle();
     test_async_reply_owner();
     test_performance_profile();
+    test_performance_metrics();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);

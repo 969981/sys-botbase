@@ -14,6 +14,8 @@
 #include "legacy_frame.h"
 #include "legacy_socket.h"
 #include "performance_profile.h"
+#include "performance_metrics.h"
+#include <inttypes.h>
 #include "util.h"
 #include "freeze.h"
 #include <poll.h>
@@ -164,6 +166,9 @@ void __appExit(void)
 
 u64 mainLoopSleepTime = 50;
 static bool firmwareTcpNoDelay = false;
+bool perf_enabled = false;
+bool perf_command_active = false;
+PerfCounter perf_counters[PERF_STAGE_COUNT] = {0};
 u64 freezeRate = 3;
 bool debugResultCodes = false;
 bool echoCommands = false;
@@ -211,10 +216,34 @@ void makeClickSeq(char* seq)
     mutexUnlock(&clickMutex);
 }
 
+// Explicit read-only query; ordinary legacy responses are unchanged.
+static void sendPerformanceStats(const char* stage)
+{
+    char line[192];
+    int index=perf_stage_find(stage);
+    if(index<0) snprintf(line,sizeof(line),"P1 invalid");
+    else {
+        const PerfCounter* v=&perf_counters[index];
+        snprintf(line,sizeof(line),"P1 %s %u %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64,
+            stage,(unsigned)perf_enabled,(uint64_t)armGetSystemTickFreq(),v->count,v->ticks,v->max_ticks,v->bytes,v->errors);
+    }
+    if(usb) {
+        USBResponse response={.size=strlen(line)+1,.data=line};
+        sendUsbResponse(response);
+    } else printf("%s\n",line);
+}
+
 int argmain(int argc, char** argv)
 {
     if (argc == 0)
         return 0;
+
+    if (!strcmp(argv[0],"getPerfStats")) {
+        // Exclude diagnostic dispatch and nested transmit from command samples.
+        perf_command_active=false;
+        sendPerformanceStats(argc==2?argv[1]:"");
+        return 0;
+    }
 
     USBResponse response;
     //peek <address in hex or dec> <amount of bytes in hex or dec>
@@ -1397,7 +1426,9 @@ void wifiMainLoop()
             break;
         }
         if (ready == 0) continue;
+        uint64_t lockStart=perf_start(perf_enabled);
         mutexLock(&freezeMutex);
+        perf_end(perf_enabled,PERF_LOCK,lockStart,0,false);
         for (int i = 0; i < fd_count; ) {
             short events = pfds[i].revents;
             int fd = pfds[i].fd;
@@ -1431,7 +1462,9 @@ void wifiMainLoop()
             if (events & POLLIN) {
                 ClientInput* input = findClient(clients, fd);
                 char chunk[4096];
+                uint64_t rxStart=perf_start(perf_enabled);
                 int len = recv(fd, chunk, sizeof chunk, 0);
+                perf_end(perf_enabled,PERF_RX,rxStart,len>0?(uint64_t)len:0,len<0);
                 if (len <= 0 || !input) closed = true;
                 else for (int j = 0; j < len; j++) {
                     LegacyLineResult frame = legacy_line_feed(input->line, sizeof(input->line), &input->used, chunk[j]);
@@ -1443,11 +1476,17 @@ void wifiMainLoop()
                             break;
                         }
                         commandReplyFd = fd;
+                        perf_command_active=perf_enabled;
+                        uint64_t commandStart=perf_start(perf_command_active);
                         parseArgs(input->line, &argmain);
+                        perf_end(perf_command_active,PERF_COMMAND,commandStart,0,false);
+                        perf_command_active=false;
                         commandReplyFd = -1;
                         if (echoCommands) printf("%s\n", input->line);
                         input->used = 0;
+                        uint64_t flushStart=perf_start(perf_enabled);
                         bool outputFailed = fflush(stdout) != 0 || ferror(stdout);
+                        perf_end(perf_enabled,PERF_FLUSH,flushStart,0,outputFailed);
                         if (outputFailed) clearerr(stdout);
                         mutexUnlock(&outputMutex);
                         if (outputFailed) {
@@ -1468,7 +1507,11 @@ void wifiMainLoop()
         }
         if (getFreezeCount(false) == 0) freeze_thr_state = Idle;
         mutexUnlock(&freezeMutex);
-        if (mainLoopSleepTime != 0) svcSleepThread(mainLoopSleepTime * 1e+6L);
+        if (mainLoopSleepTime != 0) {
+            uint64_t sleepStart=perf_start(perf_enabled);
+            svcSleepThread(mainLoopSleepTime * 1e+6L);
+            perf_end(perf_enabled,PERF_SLEEP,sleepStart,0,false);
+        }
     }
     while (clients) dropClient(&clients, clients->fd);
     close(listenfd);
@@ -1500,7 +1543,10 @@ void usbMainLoop()
             continue;
         }
         memset(line, 0, (size_t)declared + 1);
+        // Header read can block while idle; only payload read is timed here.
+        uint64_t rxStart=perf_start(perf_enabled);
         len = usbCommsRead(line, declared);
+        perf_end(perf_enabled,PERF_RX,rxStart,len,!legacy_usb_payload_valid(declared,len));
         // Legacy SysBot.Base sends declared = command bytes + 2 but may omit CRLF.
         // Also accept senders that transmit the full declared frame.
         if (!legacy_usb_payload_valid(declared, len)) {
@@ -1513,9 +1559,15 @@ void usbMainLoop()
         line[declared - 1] = '\n';
         line[declared] = 0;
 
+        uint64_t lockStart=perf_start(perf_enabled);
         mutexLock(&freezeMutex);
+        perf_end(perf_enabled,PERF_LOCK,lockStart,0,false);
         fflush(stdout);
+        perf_command_active=perf_enabled;
+        uint64_t commandStart=perf_start(perf_command_active);
         parseArgs(line, &argmain);
+        perf_end(perf_command_active,PERF_COMMAND,commandStart,0,false);
+        perf_command_active=false;
         if (echoCommands) {
             USBResponse reply = { .size = (u64)declared + 1, .data = line };
             sendUsbResponse(reply);
@@ -1523,7 +1575,11 @@ void usbMainLoop()
         free(line);
         if (getFreezeCount(false) == 0) freeze_thr_state = Idle;
         mutexUnlock(&freezeMutex);
-        if (mainLoopSleepTime != 0) svcSleepThread(mainLoopSleepTime * 1e+6L);
+        if (mainLoopSleepTime != 0) {
+            uint64_t sleepStart=perf_start(perf_enabled);
+            svcSleepThread(mainLoopSleepTime * 1e+6L);
+            perf_end(perf_enabled,PERF_SLEEP,sleepStart,0,false);
+        }
     }
 }
 
@@ -1724,6 +1780,7 @@ static void loadPerformanceProfile(void)
     }
     mainLoopSleepTime = profile.sleep_ms;
     firmwareTcpNoDelay = profile.tcp_no_delay;
+    perf_enabled = profile.metrics;
 }
 
 bool handle_connection()

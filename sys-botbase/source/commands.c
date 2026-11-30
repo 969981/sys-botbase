@@ -7,6 +7,7 @@
 #include "commands.h"
 #include "util.h"
 #include "legacy_hex.h"
+#include "performance_metrics.h"
 
 
 //Controller:
@@ -34,8 +35,11 @@ void detach(void)
 {
     Handle old = debughandle;
     debughandle = 0;
-    if (old != 0)
-        svcCloseHandle(old);
+    if (old != 0) {
+        uint64_t start=perf_start(perf_command_active);
+        Result rc=svcCloseHandle(old);
+        perf_end(perf_command_active,PERF_DETACH,start,0,R_FAILED(rc));
+    }
 }
 
 bool attachProcess(u64 pid)
@@ -44,7 +48,9 @@ bool attachProcess(u64 pid)
     if (pid == 0)
         return false;
     Handle next = 0;
+    uint64_t start=perf_start(perf_command_active);
     Result rc = svcDebugActiveProcess(&next, pid);
+    perf_end(perf_command_active,PERF_ATTACH,start,0,R_FAILED(rc));
     if (R_FAILED(rc)) {
         if (debugResultCodes)
             printf("svcDebugActiveProcess: %d\n", rc);
@@ -170,6 +176,7 @@ void getBuildID(MetaData* meta, u64 pid) {
 }
 
 MetaData getMetaData() {
+    uint64_t start=perf_start(perf_command_active);
     MetaData meta = {0};
     u64 pid = 0;
     Result rc = pmdmntGetApplicationProcessId(&pid);
@@ -178,10 +185,14 @@ MetaData getMetaData() {
             printf("pmdmntGetApplicationProcessId: %d\n", rc);
         detach();
         memset(&meta, 0, sizeof(meta));
+        perf_end(perf_command_active,PERF_METADATA,start,0,true);
         return meta;
     }
 
-    if (!attachProcess(pid)) return meta;
+    if (!attachProcess(pid)) {
+        perf_end(perf_command_active,PERF_METADATA,start,0,true);
+        return meta;
+    }
     meta.main_nso_base = getMainNsoBase(pid);
     meta.heap_base = getHeapBase(debughandle);
     meta.titleID = getTitleId(pid);
@@ -189,6 +200,7 @@ MetaData getMetaData() {
     getBuildID(&meta, pid);
 
     detach();
+    perf_end(perf_command_active,PERF_METADATA,start,0,false);
     return meta;
 }
 
@@ -295,13 +307,21 @@ static bool validReadRange(u64 address, u64 size)
     return size <= SIZE_MAX && size <= UINT64_MAX - address;
 }
 
+static bool measuredHexWrite(const u8* data,size_t size)
+{
+    uint64_t start=perf_start(perf_command_active);
+    bool ok=legacy_hex_write(stdout,data,size);
+    perf_end(perf_command_active,PERF_HEX,start,size,!ok);
+    return ok;
+}
+
 static void sendReadData(u8* data, u64 size)
 {
     if (usb) {
         USBResponse result = { .size = size, .data = data };
         sendUsbResponse(result);
     } else {
-        if (legacy_hex_write(stdout, data, (size_t)size))
+        if (measuredHexWrite(data, (size_t)size))
             fputc('\n', stdout);
     }
 }
@@ -354,7 +374,7 @@ void peekInfinite(u64 offset, u64 size)
             sendReadFailure();
             return;
         }
-        if (!usb && !legacy_hex_write(stdout, out, (size_t)chunk)) {
+        if (!usb && !measuredHexWrite(out, (size_t)chunk)) {
             detach();
             free(out);
             return;
@@ -408,7 +428,9 @@ Result readMem(u8* out, u64 offset, u64 size)
 {
     if (debughandle == 0 || !out || size == 0 || !validReadRange(offset, size))
         return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    uint64_t start=perf_start(perf_command_active);
     Result rc = svcReadDebugProcessMemory(out, debughandle, offset, size);
+    perf_end(perf_command_active,PERF_READ,start,size,R_FAILED(rc));
     if (R_FAILED(rc) && debugResultCodes)
         printf("svcReadDebugProcessMemory: %d\n", rc);
     return rc;
@@ -641,7 +663,10 @@ void clickSequence(char* seq, u8* token)
 
 void sendUsbResponse(USBResponse response)
 {
-    usbCommsWrite((void*)&response, 4);
+    uint64_t start=perf_start(perf_command_active);
+    size_t header=usbCommsWrite((void*)&response, 4);
+    size_t payload=0;
     if (response.size > 0)
-        usbCommsWrite(response.data, response.size);
+        payload=usbCommsWrite(response.data, response.size);
+    perf_end(perf_command_active,PERF_USB_TX,start,(uint64_t)header+payload,header!=4||payload!=response.size);
 }
