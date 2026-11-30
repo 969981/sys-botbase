@@ -47,8 +47,9 @@ if(args.Length>first+4)
     if(hex.StartsWith("0x",StringComparison.OrdinalIgnoreCase)) hex=hex[2..];
     address=ulong.Parse(hex,NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture);
     size=int.Parse(args[first+5],CultureInfo.InvariantCulture);
-    if(size<1||size>32768 || address.Value==0 || address.Value>ulong.MaxValue-(ulong)(size-1))
-        throw new ArgumentOutOfRangeException(nameof(size),"Use a known readable range of 1..32768 bytes.");
+    int maxSize=wifi?32768:131072;
+    if(size<1||size>maxSize || address.Value==0 || address.Value>ulong.MaxValue-(ulong)(size-1))
+        throw new ArgumentOutOfRangeException(nameof(size),$"Use a known readable range of 1..{maxSize} bytes.");
     if(args.Length==first+7)
     {
         if(!wifi||profile!=PerformanceProfile.Fast||args[first+6]!="large") throw new ArgumentException("large requires Wi-Fi Fast and verified firmware support.");

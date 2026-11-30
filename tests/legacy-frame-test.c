@@ -369,6 +369,44 @@ static void test_usb_response(void)
     assert(!v.ok&&!v.accepted&&!f.calls);
     puts("USB response: exact LE header/payload, empty frame, short header/payload, invalid length and null data passed (host only).");
 }
+static void test_usb_read_policy(void)
+{
+    PerformanceProfile p=performance_fast();
+    assert(p.usb_svc_read_bytes==22016&&!p.usb_aligned_buffers);
+    const char* good[]={"Mode=Legacy\nUsbSvcReadBytes=22016","Mode=Fast\nUsbSvcReadBytes=32768","Mode=Fast\nUsbSvcReadBytes=65536\nUsbAlignedBuffers=true","Mode=Fast\nUsbSvcReadBytes=131072\nUsbAlignedBuffers=false"};
+    unsigned expected[]={22016,32768,65536,131072};
+    for(size_t i=0;i<4;i++) {
+        assert(performance_parse(good[i],strlen(good[i]),&p));
+        assert(p.usb_svc_read_bytes==expected[i]&&p.usb_aligned_buffers==(i==2));
+    }
+    const char* bad[]={"Mode=Fast\nUsbSvcReadBytes=0","Mode=Fast\nUsbSvcReadBytes=262144","Mode=Fast\nUsbSvcReadBytes=32768\nUsbSvcReadBytes=65536","Mode=Fast\nUsbAlignedBuffers=maybe","Mode=Fast\nUsbAlignedBuffers=true\nUsbAlignedBuffers=false"};
+    for(size_t i=0;i<sizeof bad/sizeof bad[0];i++)
+        assert(!performance_parse(bad[i],strlen(bad[i]),&p)&&p.usb_svc_read_bytes==22016&&!p.usb_aligned_buffers);
+    const size_t sizes[]={8,1024,4095,4096,4097,32768,131072};
+    for(size_t i=0;i<sizeof sizes/sizeof sizes[0];i++) {
+        ReadBuffer b;
+        assert(read_buffer_acquire_usb(&b,sizes[i],true));
+        if(sizes[i]>=4096) assert((uintptr_t)b.data%4096==0);
+        memset(b.data,0x5A,sizes[i]);
+        assert(b.data[sizes[i]-1]==0x5A);
+        read_buffer_release(&b);
+    }
+    ReadBuffer b;
+    assert(!read_buffer_acquire_usb(&b,SIZE_MAX,true)&&!b.data);
+    read_buffer_release(&b);
+    const uint64_t total=131072;
+    const unsigned calls[]={6,4,2,1};
+    for(size_t i=0;i<4;i++) {
+        uint64_t remaining=total;unsigned count=0;
+        while(remaining) {
+            uint64_t n=read_chunk_bytes(remaining,expected[i]);
+            assert(n&&n<=expected[i]&&n<=remaining);
+            remaining-=n;count++;
+        }
+        assert(count==calls[i]);
+    }
+    puts("USB read policy: 4 SVC caps, 5 rejected configs, 7 buffer sizes, page alignment and 128KiB chunk counts passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -378,6 +416,7 @@ int main(void)
     test_performance_metrics();
     test_hex_block_profile();
     test_usb_response();
+    test_usb_read_policy();
     test_relative_read_ranges();
     test_pointer_read();
     test_metadata_query();

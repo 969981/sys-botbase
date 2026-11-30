@@ -7,6 +7,7 @@
 
 #define READ_INLINE_BYTES 1024
 #define READ_MERGE_MAX_BYTES 32768
+#define USB_BUFFER_ALIGNMENT 4096
 
 // Local ownership only. Never copy this struct after acquisition.
 // Each caller keeps its buffer until synchronous output has completed.
@@ -22,6 +23,22 @@ static inline bool read_buffer_acquire(ReadBuffer* b,size_t size)
     b->data=size<=sizeof(b->local)?b->local:malloc(size);
     return b->data!=NULL;
 }
+// Opt-in only for >= one page. Allocate whole pages because usbds uses
+// page-aligned transfer buffers. Keep ordinary ownership/free semantics.
+static inline bool read_buffer_acquire_usb(ReadBuffer* b,size_t size,bool aligned)
+{
+    if(!aligned || size<USB_BUFFER_ALIGNMENT) return read_buffer_acquire(b,size);
+    b->data=NULL;
+    if(size>SIZE_MAX-(USB_BUFFER_ALIGNMENT-1)) return false;
+    size_t rounded=(size+USB_BUFFER_ALIGNMENT-1)&~((size_t)USB_BUFFER_ALIGNMENT-1);
+    b->data=aligned_alloc(USB_BUFFER_ALIGNMENT,rounded);
+    return b->data!=NULL;
+}
+static inline uint64_t read_chunk_bytes(uint64_t remaining,uint64_t limit)
+{
+    return remaining<limit?remaining:limit;
+}
+
 static inline void read_buffer_release(ReadBuffer* b)
 {
     if(b->data!=b->local) free(b->data);

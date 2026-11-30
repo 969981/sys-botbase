@@ -16,6 +16,9 @@
 // Boot-only opt-in; default preserves individual SVC observation boundaries.
 bool coalesceReads = false;
 unsigned hexOutputBlockBytes = PERF_HEX_BLOCK_DEFAULT;
+unsigned usbSvcReadBytes = PERF_USB_SVC_DEFAULT;
+bool usbAlignedBuffers = false;
+_Static_assert(PERF_USB_SVC_DEFAULT==MAX_LINE_LENGTH,"Preserve legacy read chunk size");
 // Main dispatcher owns HEX output under its existing locks. Bounded BSS,
 // no extra heap or large stack allocation for the experimental path.
 static char extendedHexScratch[PERF_HEX_BLOCK_MAX*2];
@@ -387,7 +390,7 @@ static void peekCore(u64 offset, u64 size,bool alreadyAttached)
         return;
     }
     ReadBuffer buffer;
-    if (!read_buffer_acquire(&buffer,(size_t)size)) {
+    if (!read_buffer_acquire_usb(&buffer,(size_t)size,usb&&usbAlignedBuffers)) {
         if(alreadyAttached) detach();
         sendReadFailure();
         return;
@@ -418,7 +421,7 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
     // Wi-Fi streams chunks; only USB needs a full response buffer.
     ReadBuffer buffer;
     size_t capacity=usb?(size_t)size:(size_t)(size<MAX_LINE_LENGTH?size:MAX_LINE_LENGTH);
-    if (!read_buffer_acquire(&buffer,capacity)) {
+    if (!read_buffer_acquire_usb(&buffer,capacity,usb&&usbAlignedBuffers)) {
         if (alreadyAttached) detach();
         sendReadFailure();
         return;
@@ -426,9 +429,10 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
     u8* out=buffer.data;
     if (!alreadyAttached) attach();
     u64 fetched = 0;
+    unsigned limit=usb?usbSvcReadBytes:MAX_LINE_LENGTH;
+    if(limit!=32768 && limit!=65536 && limit!=131072) limit=MAX_LINE_LENGTH;
     while (fetched < size) {
-        u64 chunk = size - fetched;
-        if (chunk > MAX_LINE_LENGTH) chunk = MAX_LINE_LENGTH;
+        u64 chunk = read_chunk_bytes(size-fetched,limit);
         u8* dest = usb ? out + fetched : out;
         Result rc = readMem(dest, offset + fetched, chunk);
         if (R_FAILED(rc)) {
@@ -467,7 +471,7 @@ static void peekMultiCore(u64* offset, u64* size, u64 count, bool alreadyAttache
         return;
     }
     ReadBuffer buffer;
-    if (!read_buffer_acquire(&buffer,(size_t)totalSize)) {
+    if (!read_buffer_acquire_usb(&buffer,(size_t)totalSize,usb&&usbAlignedBuffers)) {
         if (alreadyAttached) detach();
         sendReadFailure();
         return;

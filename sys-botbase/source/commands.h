@@ -19,6 +19,8 @@ extern bool usb;
 extern bool usbResponseFailed;
 extern bool coalesceReads;
 extern unsigned hexOutputBlockBytes;
+extern unsigned usbSvcReadBytes;
+extern bool usbAlignedBuffers;
 extern u8* hdlmem;
 extern size_t hdlmem_size;
 

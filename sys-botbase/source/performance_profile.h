@@ -12,6 +12,7 @@
 #define PERFORMANCE_CONFIG_MAX 1024
 #define PERF_HEX_BLOCK_DEFAULT 2048
 #define PERF_HEX_BLOCK_MAX 8192
+#define PERF_USB_SVC_DEFAULT 22016
 
 typedef struct {
     unsigned sleep_ms;
@@ -19,15 +20,17 @@ typedef struct {
     bool metrics;
     bool coalesce_reads;
     unsigned hex_block_bytes;
+    unsigned usb_svc_read_bytes;
+    bool usb_aligned_buffers;
 } PerformanceProfile;
 
 static inline PerformanceProfile performance_legacy(void)
 {
-    return (PerformanceProfile){50, false, false, false, PERF_HEX_BLOCK_DEFAULT};
+    return (PerformanceProfile){50, false, false, false, PERF_HEX_BLOCK_DEFAULT, PERF_USB_SVC_DEFAULT, false};
 }
 static inline PerformanceProfile performance_fast(void)
 {
-    return (PerformanceProfile){0, true, false, false, PERF_HEX_BLOCK_DEFAULT};
+    return (PerformanceProfile){0, true, false, false, PERF_HEX_BLOCK_DEFAULT, PERF_USB_SVC_DEFAULT, false};
 }
 static inline char* profile_trim(char* s)
 {
@@ -51,14 +54,14 @@ static inline bool performance_parse(const char* bytes, size_t length, Performan
     if (!bytes || length==0 || length>PERFORMANCE_CONFIG_MAX || memchr(bytes,0,length)) return false;
     char buf[PERFORMANCE_CONFIG_MAX+1];
     memcpy(buf,bytes,length); buf[length]=0;
-    bool section=false, mode=false, sleep=false, delay=false, fast=false, no_delay=false, metrics_seen=false, metrics=false, coalesce_seen=false, coalesce=false, hex_seen=false;
-    unsigned ms=0, hex_block=PERF_HEX_BLOCK_DEFAULT;
+    bool section=false, mode=false, sleep=false, delay=false, fast=false, no_delay=false, metrics_seen=false, metrics=false, coalesce_seen=false, coalesce=false, hex_seen=false, usb_svc_seen=false, usb_align_seen=false, usb_align=false;
+    unsigned ms=0, hex_block=PERF_HEX_BLOCK_DEFAULT, usb_svc=PERF_USB_SVC_DEFAULT;
     char* save=NULL;
     for(char* raw=strtok_r(buf,"\n",&save);raw;raw=strtok_r(NULL,"\n",&save)) {
         char* line=profile_trim(raw);
         if (!*line || *line=='#' || *line==';') continue;
         if (profile_equal(line,"[Performance]")) {
-            if (section || mode || sleep || delay || metrics_seen || coalesce_seen || hex_seen) return false;
+            if (section || mode || sleep || delay || metrics_seen || coalesce_seen || hex_seen || usb_svc_seen || usb_align_seen) return false;
             section=true; continue;
         }
         char* eq=strchr(line,'=');
@@ -101,6 +104,20 @@ static inline bool performance_parse(const char* bytes, size_t length, Performan
             else if (!strcmp(value,"8192")) hex_block=8192;
             else return false;
             hex_seen=true;
+        } else if (profile_equal(key,"UsbSvcReadBytes")) {
+            if (usb_svc_seen) return false;
+            if (!strcmp(value,"22016")) usb_svc=PERF_USB_SVC_DEFAULT;
+            else if (!strcmp(value,"32768")) usb_svc=32768;
+            else if (!strcmp(value,"65536")) usb_svc=65536;
+            else if (!strcmp(value,"131072")) usb_svc=131072;
+            else return false;
+            usb_svc_seen=true;
+        } else if (profile_equal(key,"UsbAlignedBuffers")) {
+            if (usb_align_seen) return false;
+            if (profile_equal(value,"true")) usb_align=true;
+            else if (profile_equal(value,"false")) usb_align=false;
+            else return false;
+            usb_align_seen=true;
         } else return false;
     }
     if (!mode) return false;
@@ -110,6 +127,8 @@ static inline bool performance_parse(const char* bytes, size_t length, Performan
     result.metrics=metrics;
     result.coalesce_reads=coalesce;
     result.hex_block_bytes=hex_block;
+    result.usb_svc_read_bytes=usb_svc;
+    result.usb_aligned_buffers=usb_align;
     *out=result;
     return true;
 }

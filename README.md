@@ -116,6 +116,10 @@ Legacy four-byte little-endian response header and one payload call remain uncha
 
 DLL raw Read(byte[]) receives directly into the caller's buffer after validating header size, avoiding the intermediate array and copy. If the destination is too small or I/O fails, disconnect and reconnect before reuse; a failed read may leave partial bytes in the caller's buffer. Existing byte[]-returning APIs still allocate their owned result. Default read pacing, native endpoint chunk size and command framing are unchanged.
 
+### Experimental USB read policies
+
+For real-device comparison, `UsbSvcReadBytes=32768`, `65536`, or `131072` changes only the SVC chunk cap of contiguous USB reads (peek/peekMain/peekAbsolute); default 22016 for both profiles. TCP, Pointer and MultiRead retain their existing SVC boundaries. `UsbAlignedBuffers=true` requests page-aligned response allocations for USB reads >=4096 bytes, rounded to whole pages; no caching and no extra payload bytes sent. Both flags are independent, boot-only and experimental. Allocation failure returns the normal empty-read response; no retry. Larger SVC calls can change live-memory observation and failure boundaries. The libnx upstream synchronous USB path uses a bounce buffer for unaligned pointers and direct buffer for page-aligned pointers ([source](https://github.com/switchbrew/libnx/blob/34f912a264724258699fe18b3751c26e62dec9bc/nx/source/runtime/devices/usb_comms.c)); the exact installed libnx revision is not yet verified. USB frame and host endpoint chunk size are unchanged. DevicePerformance allows explicit known readable USB ranges up to 128KiB; Wi-Fi remains capped at 32KiB. Compare Metrics=true on physical hardware before enabling either experimental option.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.
