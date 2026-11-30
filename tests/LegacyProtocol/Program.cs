@@ -210,3 +210,47 @@ finally
     stop.Cancel();
     try { await server; } catch(OperationCanceledException) { }
 }
+
+
+// Actual sync DLL: fragmented response, final buffer slicing, complete short-frame recovery.
+using var syncStop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+using var syncListener = new TcpListener(IPAddress.Loopback,0);
+syncListener.Start();
+var syncServer = Task.Run(async () =>
+{
+    using var peer = await syncListener.AcceptTcpClientAsync(syncStop.Token);
+    using var stream = peer.GetStream();
+    using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
+    while (await reader.ReadLineAsync(syncStop.Token) is string line)
+    {
+        var fields = line.Split(' ');
+        ulong address = Address(fields[1]);
+        int n = int.Parse(fields[2]);
+        if (address == 0xBAD1) { await stream.WriteAsync(new byte[]{10},syncStop.Token); continue; }
+        var raw = Encoding.ASCII.GetBytes(Convert.ToHexString(Expected(address,n))+"\n");
+        for (int pos=0;pos<raw.Length;)
+        {
+            int count=Math.Min(31,raw.Length-pos);
+            await stream.WriteAsync(raw.AsMemory(pos,count),syncStop.Token);
+            pos+=count;
+        }
+    }
+},syncStop.Token);
+var synchronous = new SwitchSocketSync(new SwitchConnectionConfig{IP="127.0.0.1",Port=((IPEndPoint)syncListener.LocalEndpoint).Port,Protocol=SwitchProtocol.WiFi});
+synchronous.Connect();
+try
+{
+    Check(synchronous.MaximumTransferSize==448 && synchronous.ReadDelayMilliseconds is null,"Sync legacy default changed");
+    synchronous.ReadDelayMilliseconds=0;
+    Check(synchronous.ReadBytesAbsolute(0x1000,4096).SequenceEqual(Expected(0x1000,4096)),"Sync fragmented read mismatch");
+    try { synchronous.ReadBytesAbsolute(0xBAD1,8); throw new Exception("Sync short response accepted"); }
+    catch(InvalidDataException) {}
+    Check(synchronous.ReadBytesAbsolute(0x2000,8).SequenceEqual(Expected(0x2000,8)),"Sync short response recovery failed");
+    Console.WriteLine("Sync TCP fragmented read, 4096-byte segmentation and short-frame recovery passed.");
+}
+finally
+{
+    synchronous.Disconnect();
+    syncStop.Cancel();
+    try { await syncServer; } catch(OperationCanceledException) {}
+}

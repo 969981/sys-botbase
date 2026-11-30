@@ -1,0 +1,7 @@
+# Phase 6B — synchronous TCP framing and direct-destination decoding
+
+Previous public ACNH consumer diagnostic 46347749423: original builds both passed; DLL-only and dependency-aligned builds both failed on missing RegionScreenshotComparer (CS0246). This is a consumer-specific API gap, not a wire protocol failure. Separate ACNH compatibility variant recommended; do not silently claim compatibility or modify other repositories.
+
+- Sync TCP: exact send, bounded full-response receive loop with LF and length checks, runtime UTF-8 HEX SIMD decoder, pooled encoded input returned in finally, direct decode into final result slices, transaction lock for built-in read/write. Legacy 448-byte chunk and pre-response sleep retained by default; optional read delay override. Default finite 15s response deadline when socket has no explicit timeout. Complete short/invalid frames remain synchronized; ambiguous frames discard socket. This changes failure behavior intentionally, not successful legacy wire format.
+- Async TCP segmented read: decode into final Memory<byte> slice, removing one intermediate decoded array and copy per chunk. Single-response APIs still return owned byte[]. Preserve response parsing, transaction lock, exception semantics, original pacing, write policy and public signatures.
+- Extend actual loopback harness for sync segmented fragmented data and short-frame recovery. No real console or measured allocation result yet; report separately after CI.

@@ -577,16 +577,11 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
 
     public Task WriteBytesMainAsync(byte[] data, ulong offset, CancellationToken token) => Write(Main, data, offset, token);
 
-    private static byte[] DecodeResult(ReadOnlyMemory<byte> buffer, int length)
+    private static void DecodeInto(ReadOnlySpan<byte> hex, Span<byte> destination)
     {
-        // .NET 10 validates and decodes UTF-8 HEX using SSSE3/ARM64 AdvSimd
-        // when available, with scalar fallback. LF is already checked by framing.
-        var hex = buffer.Span[..^1];
-        var result = new byte[length];
-        var status = Convert.FromHexString(hex, result, out int consumed, out int written);
-        if (status != OperationStatus.Done || consumed != hex.Length || written != length)
-            throw new InvalidDataException($"Malformed sys-botbase HEX response; status={status}; consumed={consumed}/{hex.Length}; written={written}/{length}; frameConsumed=true.");
-        return result;
+        var status = Convert.FromHexString(hex, destination, out int consumed, out int written);
+        if (status != OperationStatus.Done || consumed != hex.Length || written != destination.Length)
+            throw new InvalidDataException($"Malformed sys-botbase HEX response; status={status}; consumed={consumed}/{hex.Length}; written={written}/{destination.Length}; frameConsumed=true.");
     }
 
     private static byte[] GetPoke(ICommandBuilder b, byte[] data, ulong offset, int i, int length)
@@ -641,8 +636,7 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
         {
             int len = Math.Min(chunkSize, length - i);
             var cmd = b.Peek(checked(offset + (uint)i), len);
-            var bytes = await ReadBytesFromCmdAsync(cmd, len, token).ConfigureAwait(false);
-            bytes.CopyTo(result, i);
+            await ReadBytesIntoAsync(cmd, result.AsMemory(i, len), token).ConfigureAwait(false);
             i += len;
             if (delayOverride is null || i < length)
                 await Task.Delay(delay, token).ConfigureAwait(false);
@@ -652,10 +646,17 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
 
     private async Task<byte[]> ReadBytesFromCmdAsync(byte[] cmd, int length, CancellationToken token)
     {
-        if (length < 0)
-            throw new ArgumentOutOfRangeException(nameof(length));
-        if (length == 0)
-            return Array.Empty<byte>();
+        if (length < 0) throw new ArgumentOutOfRangeException(nameof(length));
+        if (length == 0) return Array.Empty<byte>();
+        _ = checked(length * 2 + 1);
+        var result = new byte[length];
+        await ReadBytesIntoAsync(cmd, result, token).ConfigureAwait(false);
+        return result;
+    }
+
+    private async Task ReadBytesIntoAsync(byte[] cmd, Memory<byte> destination, CancellationToken token)
+    {
+        int length = destination.Length;
         int size = checked(length * 2 + 1); // ASCII hex + newline
         string commandName = DescribeCommand(cmd);
 
@@ -708,7 +709,8 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
                                 $"prefixHex={ResponsePrefixHex(buffer.AsSpan(0, received))}. " +
                                 "The LF boundary was consumed; the TCP stream remains synchronized.");
 
-                        return DecodeResult(buffer.AsMemory(0, size), length);
+                        DecodeInto(buffer.AsSpan(0, size - 1), destination.Span);
+                        return;
                     }
 
                     received += count;
