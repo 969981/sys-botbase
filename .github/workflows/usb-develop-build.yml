@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: usb-develop-build-${{ github.ref }}
-  cancel-in-progress: true
+  group: usb-develop-build-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   firmware:
@@ -133,3 +133,88 @@ jobs:
           path: bundle/
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    name: Publish USB Develop prerelease
+    needs: [bundle]
+    if: github.ref == 'refs/heads/usb-develop' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: usb-develop-firmware-dll-${{ github.sha }}
+          path: bundle
+      - name: Prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum -c SHA256SUMS)
+          grep -Fx "commit=$GITHUB_SHA" bundle/BUILDINFO.txt
+          grep -Fx 'ref=refs/heads/usb-develop' bundle/BUILDINFO.txt
+          mkdir -p release
+          cp bundle/firmware/usb-botbase.nsp release/usb-develop-firmware.nsp
+          cp bundle/firmware/usb-botbase-wifi.zip release/usb-develop-wifi.zip
+          cp bundle/firmware/usb-botbase-usb.zip release/usb-develop-usb.zip
+          cp bundle/BUILDINFO.txt release/BUILDINFO.txt
+          (cd bundle/dll && zip -q -r ../../release/usb-develop-dll.zip .)
+          (cd bundle && zip -q -r ../release/usb-develop-firmware-dll.zip .)
+          for archive in release/*.zip; do unzip -tq "$archive"; done
+          (cd release && sha256sum *.nsp *.zip BUILDINFO.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Publish versioned prerelease only after verification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="usb-develop-$GITHUB_SHA"
+          title="USB Develop (${GITHUB_SHA:0:12})"
+          cat > release-notes.md <<NOTES
+          Automated development build of **usb-develop** (not the upstream usb release).
+          - Commit: $GITHUB_SHA
+          - Build: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          - Firmware: ARM64, Wi-Fi and USB installation ZIPs contain the same NSP.
+          - DLL: SysBot.Base (.NET 10) and resolved runtime dependencies.
+          - Combined ZIP includes firmware, DLL, build provenance and checksums.
+
+          Install exactly one firmware ZIP at the SD card root and reboot.
+          USB-Botbase and sys-botbase share a sysmodule title ID; do not install both.
+          Verify the release downloads with \`sha256sum -c SHA256SUMS\`.
+          This prerelease passed compilation and package validation; physical-device and consumer compatibility are not certified.
+          NOTES
+
+          # A draft is recoverable after a partial upload. A published release is
+          # never overwritten on rerun, even if rebuilt bytes are different.
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish > release-state.json; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "$title" --notes-file release-notes.md \
+              --draft --prerelease --latest=false
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish > release-state.json
+          fi
+          jq -e '.isPrerelease == true' release-state.json >/dev/null
+          draft="$(jq -r .isDraft release-state.json)"
+          if [[ "$draft" == true ]]; then
+            jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' release-state.json >/dev/null
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber release/*
+          else
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          fi
+
+          # Re-download the actual remote assets and independently check them.
+          remote="$(mktemp -d)"
+          trap 'rm -rf "$remote"' EXIT
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$remote"
+          diff -u <(cd release && ls -1) <(cd "$remote" && ls -1)
+          diff -u <(awk '{print $2}' release/SHA256SUMS | sort) <(awk '{print $2}' "$remote/SHA256SUMS" | sort)
+          (cd "$remote" && sha256sum -c SHA256SUMS)
+          grep -Fx "commit=$GITHUB_SHA" "$remote/BUILDINFO.txt"
+          if [[ "$draft" == true ]]; then
+            cmp release/SHA256SUMS "$remote/SHA256SUMS"
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,url > release-final.json
+          jq -e '.isDraft == false and .isPrerelease == true' release-final.json >/dev/null
+          printf '### USB Develop prerelease\n%s\n' "$(jq -r .url release-final.json)" >> "$GITHUB_STEP_SUMMARY"
