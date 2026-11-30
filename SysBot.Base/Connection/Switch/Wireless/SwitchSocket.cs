@@ -78,9 +78,9 @@ public abstract class SwitchSocket : IConsoleConnection
 
     public void Log(string message) => LogInfo(message);
 
-    public void LogError(string message) => LogUtil.LogError(Label, message);
+    public void LogError(string message) => LogUtil.LogErrorCore(Label, message);
 
-    public void LogInfo(string message) => LogUtil.LogInfo(Label, message);
+    public void LogInfo(string message) => LogUtil.LogInfoCore(Label, message);
 
     public abstract void Reset();
 }

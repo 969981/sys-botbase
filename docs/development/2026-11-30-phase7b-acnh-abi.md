@@ -1,0 +1,3 @@
+# Phase 7B — ACNH legacy ABI compatibility
+
+Run 46348661429 standard CI passed. Run 46348661421 screenshot smoke passed, original consumer builds passed, both replacement builds failed on CompareScreenImageAsync and LogUtil.Forwarders delegate mismatch. Added conditional legacy static screenshot/version helpers and Action<string,string> forwarders; legacy public LogInfo/LogError message-first semantics, standard identity-first semantics, shared internal transport log core. Test callback argument order. No other repository modifications; actual consumer compilation and old binary runtime binding pending. Standard reflection baseline remains a release gate.

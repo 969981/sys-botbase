@@ -13,3 +13,14 @@ compare.DeadZone=1;
 if(compare.Compare(screen)||new MultiRangeCompare<RegionScreenshotComparer>(new[]{compare}).Compare(screen)) throw new Exception("Tolerance mismatch");
 try { new RegionScreenshotComparer(2,0,2,1,default).Compare(screen); throw new Exception("Invalid region accepted"); } catch(ArgumentOutOfRangeException){}
 Console.WriteLine("ACNH screenshot API smoke passed.");
+
+string? observedMessage=null, observedIdentity=null;
+Action<string,string> handler=(message,identity)=>{observedMessage=message;observedIdentity=identity;};
+LogUtil.Forwarders.Add(handler);
+try {
+    LogUtil.LogInfo("test-message","test-identity");
+    if(observedMessage!="test-message"||observedIdentity!="test-identity") throw new Exception("Legacy logging argument order mismatch");
+    LogUtil.LogError("test-error","test-identity");
+    if(observedMessage!="test-error"||observedIdentity!="test-identity") throw new Exception("Legacy error logging mismatch");
+} finally { LogUtil.Forwarders.Remove(handler); }
+Console.WriteLine("ACNH legacy delegate logging smoke passed.");

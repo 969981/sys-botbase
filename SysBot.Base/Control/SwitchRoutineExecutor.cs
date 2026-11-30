@@ -63,6 +63,21 @@ namespace SysBot.Base
             SwitchConnection = connect;
         }
 
+#if ACNH_LEGACY
+        public static Task<string> GetVersionAsync(ISwitchConnectionAsync connection, CancellationToken token)
+            => connection.GetBotbaseVersion(token);
+
+        public static async Task<bool> CompareScreenImageAsync(ISwitchConnectionAsync connection, IScreenshotComparer comparer, CancellationToken token)
+        {
+            System.ArgumentNullException.ThrowIfNull(connection);
+            System.ArgumentNullException.ThrowIfNull(comparer);
+            var bytes = await connection.PixelPeek(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            using var screen = new SwitchScreenshot(bytes);
+            return comparer.Compare(screen);
+        }
+#endif
+
         public async Task Click(SwitchButton b, int delay, CancellationToken token)
         {
             await Connection.SendAsync(SwitchCommand.Click(b, UseCRLF), token).ConfigureAwait(false);
