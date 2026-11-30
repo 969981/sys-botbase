@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       publish: ${{ steps.check.outputs.publish }}
+      backfill: ${{ steps.check.outputs.backfill }}
       upstream_sha: ${{ steps.sync.outputs.upstream_sha }}
       head_sha: ${{ steps.sync.outputs.head_sha }}
       tag: ${{ steps.sync.outputs.tag }}
@@ -76,12 +77,25 @@ jobs:
           RELEASE_TAG: ${{ steps.sync.outputs.tag }}
         run: |
           set -euo pipefail
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Existing release $RELEASE_TAG; nothing new to publish."
+          if assets="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | select(.size > 0) | .name')"; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
+            complete=true
+            for asset in usb-botbase.nsp "usb-botbase-${RELEASE_TAG}.zip" "usb-botbase-${RELEASE_TAG}-wifi.zip" "usb-botbase-${RELEASE_TAG}-usb.zip" SHA256SUMS; do
+              if ! grep -Fxq "$asset" <<< "$assets"; then
+                complete=false
+              fi
+            done
+            if "$complete"; then
+              echo "Existing release $RELEASE_TAG already has both install modes."
+              echo "backfill=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Existing release $RELEASE_TAG needs package backfill."
+              echo "backfill=true" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "Missing release $RELEASE_TAG; compiling USB-Botbase."
             echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "backfill=false" >> "$GITHUB_OUTPUT"
           fi
 
   build-release:
@@ -117,7 +131,7 @@ jobs:
           test -s sys-botbase/sys-botbase.nsp
           ls -lh sys-botbase/sys-botbase.nsp
 
-      - name: Package Atmosphere install ZIP (USB mode)
+      - name: Package Wi-Fi and USB Atmosphere install ZIPs
         shell: bash
         env:
           RELEASE_TAG: ${{ needs.sync.outputs.tag }}
@@ -127,12 +141,19 @@ jobs:
           mkdir -p "$module_dir/flags" release/assets
           cp sys-botbase/sys-botbase.nsp "$module_dir/exefs.nsp"
           cp toolbox.json "$module_dir/toolbox.json"
-          printf 'usb\n' > "$module_dir/config.cfg"
           touch "$module_dir/flags/boot2.flag"
           cp sys-botbase/sys-botbase.nsp release/assets/usb-botbase.nsp
-          (cd release/package && zip -q -r "../assets/usb-botbase-${RELEASE_TAG}.zip" atmosphere)
-          unzip -l "release/assets/usb-botbase-${RELEASE_TAG}.zip"
-          sha256sum release/assets/*.nsp release/assets/*.zip > release/assets/SHA256SUMS
+          for mode in wifi usb; do
+            printf '%s\n' "$mode" > "$module_dir/config.cfg"
+            archive="usb-botbase-${RELEASE_TAG}-${mode}.zip"
+            (cd release/package && zip -q -r "../assets/$archive" atmosphere)
+            unzip -tq "release/assets/$archive"
+            unzip -p "release/assets/$archive" "atmosphere/contents/430000000000000B/config.cfg" | cmp - <(printf '%s\n' "$mode")
+            unzip -p "release/assets/$archive" "atmosphere/contents/430000000000000B/exefs.nsp" | cmp - release/assets/usb-botbase.nsp
+          done
+          # Keep the historical filename as an exact copy of the USB variant.
+          cp "release/assets/usb-botbase-${RELEASE_TAG}-usb.zip" "release/assets/usb-botbase-${RELEASE_TAG}.zip"
+          (cd release/assets && sha256sum *.nsp *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
 
       - name: Upload CI artifact
         uses: actions/upload-artifact@v4
@@ -157,10 +178,12 @@ jobs:
             Upstream commit: `${{ needs.sync.outputs.upstream_sha }}`
             Synchronized local commit: `${{ needs.sync.outputs.head_sha }}`
 
-            Install: extract the ZIP at the root of your Switch SD card and reboot.
-            Includes `atmosphere/contents/430000000000000B/exefs.nsp`, `flags/boot2.flag`,
-            `toolbox.json`, and `config.cfg` (USB mode).
-            Change `config.cfg` to `wifi` for sockets mode.
+            Install: choose exactly one ZIP, extract it at the root of your Switch SD card and reboot.
+            - `*-wifi.zip`: Wi-Fi / legacy TCP HEX, port 6000.
+            - `*-usb.zip`: USB / legacy USB binary.
+            - The original unqualified ZIP name is retained for compatibility (USB mode).
+            Both variants contain the same firmware NSP; only `config.cfg` differs.
+            Verify downloads with `sha256sum -c SHA256SUMS`.
 
             **Important:** USB-Botbase and sys-botbase share the same sysmodule title ID.
             Install one version at a time. This is an unofficial automated build.
@@ -169,3 +192,64 @@ jobs:
             release/assets/usb-botbase-*.zip
             release/assets/SHA256SUMS
           fail_on_unmatched_files: true
+
+  backfill-release:
+    name: Add Wi-Fi and USB packages to an existing release
+    needs: sync
+    if: needs.sync.outputs.backfill == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repackage existing release without rebuilding firmware
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.sync.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release/assets release/package
+          legacy="usb-botbase-${RELEASE_TAG}.zip"
+          module="atmosphere/contents/430000000000000B"
+          # Reuse the actual published NSP and legacy ZIP, not a new build.
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$legacy" --pattern usb-botbase.nsp --dir release/assets
+          unzip -tq "release/assets/$legacy"
+          unzip -p "release/assets/$legacy" "$module/exefs.nsp" | cmp - release/assets/usb-botbase.nsp
+          unzip -p "release/assets/$legacy" "$module/config.cfg" | cmp - <(printf 'usb\n')
+          unzip -q "release/assets/$legacy" -d release/package
+          test -f "release/package/$module/toolbox.json"
+          test -f "release/package/$module/flags/boot2.flag"
+          for mode in wifi usb; do
+            archive="usb-botbase-${RELEASE_TAG}-${mode}.zip"
+            printf '%s\n' "$mode" > "release/package/$module/config.cfg"
+            (cd release/package && zip -q -r "../assets/$archive" atmosphere)
+            unzip -tq "release/assets/$archive"
+            unzip -p "release/assets/$archive" "$module/config.cfg" | cmp - <(printf '%s\n' "$mode")
+            unzip -p "release/assets/$archive" "$module/exefs.nsp" | cmp - release/assets/usb-botbase.nsp
+          done
+          (cd release/assets && sha256sum *.nsp *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+
+      - name: Update existing release notes and upload package variants
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.sync.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > release/notes.md
+          if ! grep -Fq '<!-- usb-mode-packages-v1 -->' release/notes.md; then
+            cat >> release/notes.md <<'NOTES'
+
+          <!-- usb-mode-packages-v1 -->
+          ### Install packages
+          - `*-wifi.zip`: Wi-Fi / legacy TCP HEX (port 6000).
+          - `*-usb.zip`: USB / legacy USB binary.
+          - The original ZIP remains available with USB mode.
+          Choose one ZIP, extract to the SD card root and reboot. Both variants reuse the published NSP.
+          NOTES
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file release/notes.md
+          fi
+          # Do not overwrite the previously published NSP or original ZIP.
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "release/assets/usb-botbase-${RELEASE_TAG}-wifi.zip" \
+            "release/assets/usb-botbase-${RELEASE_TAG}-usb.zip" \
+            release/assets/SHA256SUMS
