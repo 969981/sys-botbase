@@ -579,9 +579,13 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
 
     private static byte[] DecodeResult(ReadOnlyMemory<byte> buffer, int length)
     {
+        // .NET 10 validates and decodes UTF-8 HEX using SSSE3/ARM64 AdvSimd
+        // when available, with scalar fallback. LF is already checked by framing.
+        var hex = buffer.Span[..^1];
         var result = new byte[length];
-        var span = buffer.Span[..^1]; // Last byte is always a terminator
-        Decoder.LoadHexBytesTo(span, result, 2);
+        var status = Convert.FromHexString(hex, result, out int consumed, out int written);
+        if (status != OperationStatus.Done || consumed != hex.Length || written != length)
+            throw new InvalidDataException($"Malformed sys-botbase HEX response; status={status}; consumed={consumed}/{hex.Length}; written={written}/{length}; frameConsumed=true.");
         return result;
     }
 
@@ -703,17 +707,6 @@ public sealed class SwitchSocketAsync : SwitchSocket, ISwitchConnectionAsync
                                 $"command={commandName}; expectedBytes={size}; receivedBytes={frameLength}; " +
                                 $"prefixHex={ResponsePrefixHex(buffer.AsSpan(0, received))}. " +
                                 "The LF boundary was consumed; the TCP stream remains synchronized.");
-
-                        for (int i = 0; i < size - 1; i++)
-                        {
-                            byte ch = buffer[i];
-                            if (!((ch >= (byte)'0' && ch <= (byte)'9') ||
-                                  (ch >= (byte)'a' && ch <= (byte)'f') ||
-                                  (ch >= (byte)'A' && ch <= (byte)'F')))
-                                throw new InvalidDataException(
-                                    $"Malformed sys-botbase hex response at character {i}; " +
-                                    $"command={commandName}; frameConsumed=true; reconnect not required.");
-                        }
 
                         return DecodeResult(buffer.AsMemory(0, size), length);
                     }

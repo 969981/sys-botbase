@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Buffers;
+using System.Runtime.Intrinsics.X86;
+using System.Runtime.Intrinsics.Arm;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -12,6 +15,38 @@ static void Check(bool value, string message)
 }
 static byte[] Expected(ulong address, int length)
     => Enumerable.Range(0, length).Select(i => (byte)((address + (ulong)i) % 251)).ToArray();
+
+// Same .NET UTF-8 HEX primitive as the optimized TCP decoder.
+foreach (int n in new[]{0,1,8,15,16,17,344,448,4096,32768,1048576})
+{
+    var bytes=Enumerable.Range(0,n).Select(i=>(byte)i).ToArray();
+    foreach (string value in new[]{Convert.ToHexString(bytes),Convert.ToHexString(bytes).ToLowerInvariant()})
+    {
+        var input=Encoding.ASCII.GetBytes(value);
+        var scalar=new byte[n]; Decoder.LoadHexBytesTo(input,scalar,2);
+        var fast=new byte[n];
+        var status=Convert.FromHexString(input,fast,out int consumed,out int written);
+        Check(status==OperationStatus.Done && consumed==input.Length && written==n && scalar.SequenceEqual(fast) && fast.SequenceEqual(bytes),"HEX primitive mismatch");
+    }
+}
+var hexBench=Encoding.ASCII.GetBytes(Convert.ToHexString(Expected(0,1048576)));
+var target=new byte[1048576];
+Decoder.LoadHexBytesTo(hexBench,target,2);
+Convert.FromHexString(hexBench,target,out _,out _);
+var timer=Stopwatch.StartNew();
+for(int k=0;k<32;k++) Decoder.LoadHexBytesTo(hexBench,target,2);
+timer.Stop(); double scalarMs=timer.Elapsed.TotalMilliseconds;
+timer.Restart();
+for(int k=0;k<32;k++) Check(Convert.FromHexString(hexBench,target,out _,out _)==OperationStatus.Done,"HEX benchmark decode failed");
+timer.Stop();
+Console.WriteLine($"Host HEX decode 32 MiB: scalar {scalarMs:F3} ms, runtime {timer.Elapsed.TotalMilliseconds:F3} ms; SSSE3={Ssse3.IsSupported}, ARM64={AdvSimd.Arm64.IsSupported}.");
+var usbPolicy=new SwitchUSBAsync(1);
+Check(usbPolicy.ReadDelayMilliseconds==1,"USB legacy delay changed");
+usbPolicy.ReadDelayMilliseconds=0;
+Check(usbPolicy.ReadDelayMilliseconds==0 && usbPolicy.BaseDelay==1,"USB read setting changed write delay");
+try { usbPolicy.ReadDelayMilliseconds=-1; throw new Exception("Invalid delay accepted"); }
+catch(ArgumentOutOfRangeException) {}
+Console.WriteLine("USB pacing configuration passed (no native device opened).");
 
 using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(3));
 var token = stop.Token;
@@ -59,6 +94,7 @@ var server = Task.Run(async () =>
             ulong address = Address(parts[1]);
             if (address == 0xBAD1) { await stream.WriteAsync(new byte[]{10}, token); continue; }
             if (address == 0xBAD2) { await stream.WriteAsync(new byte[]{65,66}, token); continue; }
+            if (address == 0xBAD3) { await stream.WriteAsync(Encoding.ASCII.GetBytes("00g0000000000000\n"), token); continue; }
             raw = Expected(address, int.Parse(parts[2]));
         }
         var encoded = Encoding.ASCII.GetBytes(Convert.ToHexString(raw) + "\n");
@@ -116,6 +152,20 @@ try
     var multi=await client.ReadBytesAbsoluteMultiAsync(addresses,token);
     Check(multi.SequenceEqual(addresses.SelectMany(x=>Expected(x.Key,x.Value))),"MultiRead order mismatch");
     Check(Count()==before+1,"MultiRead did not use one command");
+    var adjacent=new Dictionary<ulong,int>{{0x1000,8},{0x1008,8},{0x1010,16},{0x2000,4},{0x2002,4},{0x800,8}};
+    ISwitchConnectionAsync mergedConnection=client;
+    before=Count();
+    var original=await client.ReadBytesAbsoluteMultiAsync(adjacent,token);
+    Check(Since(before)[0].Split(' ').Length==13,"Legacy MultiRead changed");
+    before=Count();
+    var merged=await mergedConnection.ReadBytesAbsoluteMultiCoalescedAsync(adjacent,token:token);
+    var mergedWire=Since(before);
+    Check(mergedWire.Length==1 && mergedWire[0]=="peekAbsoluteMulti 0x0000000000001000 32 0x0000000000002000 4 0x0000000000002002 4 0x0000000000000800 8","Coalescing wire/order mismatch");
+    Check(original.SequenceEqual(merged),"Coalesced result differs");
+    before=Count();
+    await mergedConnection.ReadBytesAbsoluteMultiCoalescedAsync(adjacent,maxMergedBytes:16,token:token);
+    Check(Since(before)[0].Split(' ').Length==11,"Merge cap not respected");
+    Console.WriteLine("MultiRead: 6 original ranges -> 4 merged ranges; overlaps, gaps, reverse order and cap preserved.");
     var pointers = new PointerReadRequest[] {new(8,new long[]{100,20,-4}),new(344,new long[]{200,32})};
     ISwitchConnectionAsync legacy = client;
     before=Count();
@@ -140,6 +190,9 @@ try
     try { await client.ReadBytesAbsoluteAsync(0xBAD1,8,token); throw new Exception("Short frame was accepted"); }
     catch(InvalidDataException) { Check(!client.IsTransportDesynchronized,"Complete short LF lost alignment"); }
     Check((await client.ReadBytesAbsoluteAsync(0x9000,8,token)).SequenceEqual(Expected(0x9000,8)),"Recovery after short frame failed");
+    try { await client.ReadBytesAbsoluteAsync(0xBAD3,8,token); throw new Exception("Invalid HEX frame was accepted"); }
+    catch(InvalidDataException) { Check(!client.IsTransportDesynchronized,"Complete invalid HEX frame lost alignment"); }
+    Check((await client.ReadBytesAbsoluteAsync(0x9000,8,token)).SequenceEqual(Expected(0x9000,8)),"Recovery after malformed HEX failed");
     client.ResponseTimeout=TimeSpan.FromMilliseconds(250);
     try { await client.ReadBytesAbsoluteAsync(0xBAD2,8,token); throw new Exception("Incomplete frame accepted"); }
     catch(TimeoutException) { Check(client.IsTransportDesynchronized,"Incomplete frame did not poison transport"); }

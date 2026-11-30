@@ -20,6 +20,20 @@ public abstract class SwitchUSB : IConsoleConnection
     private UsbEndpointReader? reader;
     private UsbEndpointWriter? writer;
     private const int MaxResponseBytes = 64 * 1024 * 1024;
+    private int _readDelayMilliseconds = 1;
+
+    /// <summary>Artificial pacing before USB header and each payload read.
+    /// Default 1 preserves legacy timing. Zero removes sleeps, not I/O deadlines.
+    /// Enable zero only after validating the physical USB connection.</summary>
+    public int ReadDelayMilliseconds
+    {
+        get => Volatile.Read(ref _readDelayMilliseconds);
+        set
+        {
+            if (value is < 0 or > 1000) throw new ArgumentOutOfRangeException(nameof(value));
+            Volatile.Write(ref _readDelayMilliseconds, value);
+        }
+    }
 
     protected SwitchUSB(int port)
     {
@@ -137,7 +151,8 @@ public abstract class SwitchUSB : IConsoleConnection
         {
             try
             {
-                Thread.Sleep(1);
+                int readDelay = ReadDelayMilliseconds;
+                if (readDelay != 0) Thread.Sleep(readDelay);
                 var endpoint = reader ?? throw new IOException("USB device not connected.");
                 Span<byte> header = stackalloc byte[4];
                 var ec = endpoint.Read(header, 5000, out int received);
@@ -149,7 +164,7 @@ public abstract class SwitchUSB : IConsoleConnection
                 int offset = 0;
                 while (offset < size)
                 {
-                    Thread.Sleep(1);
+                    if (readDelay != 0) Thread.Sleep(readDelay);
                     int want = Math.Min(UsbEndpointReader.DefReadBufferSize, size - offset);
                     ec = endpoint.Read(buffer.AsSpan(), offset, want, 5000, out int n);
                     if (ec != Error.Success || n <= 0 || n > want)
