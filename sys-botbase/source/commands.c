@@ -9,6 +9,10 @@
 #include "legacy_hex.h"
 #include "performance_metrics.h"
 #include "relative_read.h"
+#include "read_buffer.h"
+
+// Boot-only opt-in; default preserves individual SVC observation boundaries.
+bool coalesceReads = false;
 
 
 //Controller:
@@ -358,18 +362,19 @@ static void peekCore(u64 offset, u64 size,bool alreadyAttached)
         sendReadFailure();
         return;
     }
-    u8* out = malloc((size_t)size);
-    if (!out) {
+    ReadBuffer buffer;
+    if (!read_buffer_acquire(&buffer,(size_t)size)) {
         if(alreadyAttached) detach();
         sendReadFailure();
         return;
     }
+    u8* out=buffer.data;
     if(!alreadyAttached) attach();
     Result rc = readMem(out, offset, size);
     detach();
     if (R_FAILED(rc)) sendReadFailure();
     else sendReadData(out, size);
-    free(out);
+    read_buffer_release(&buffer);
 }
 
 void peek(u64 offset,u64 size)
@@ -387,12 +392,14 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
         return;
     }
     // Wi-Fi streams chunks; only USB needs a full response buffer.
-    u8* out = malloc(usb ? (size_t)size : (size_t)(size < MAX_LINE_LENGTH ? size : MAX_LINE_LENGTH));
-    if (!out) {
+    ReadBuffer buffer;
+    size_t capacity=usb?(size_t)size:(size_t)(size<MAX_LINE_LENGTH?size:MAX_LINE_LENGTH);
+    if (!read_buffer_acquire(&buffer,capacity)) {
         if (alreadyAttached) detach();
         sendReadFailure();
         return;
     }
+    u8* out=buffer.data;
     if (!alreadyAttached) attach();
     u64 fetched = 0;
     while (fetched < size) {
@@ -402,13 +409,13 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
         Result rc = readMem(dest, offset + fetched, chunk);
         if (R_FAILED(rc)) {
             detach();
-            free(out);
+            read_buffer_release(&buffer);
             sendReadFailure();
             return;
         }
         if (!usb && !measuredHexWrite(out, (size_t)chunk)) {
             detach();
-            free(out);
+            read_buffer_release(&buffer);
             return;
         }
         fetched += chunk;
@@ -416,7 +423,7 @@ static void peekInfiniteCore(u64 offset, u64 size, bool alreadyAttached)
     detach();
     if (usb) sendReadData(out, size);
     else printf("\n");
-    free(out);
+    read_buffer_release(&buffer);
 }
 
 static void peekMultiCore(u64* offset, u64* size, u64 count, bool alreadyAttached)
@@ -435,28 +442,32 @@ static void peekMultiCore(u64* offset, u64* size, u64 count, bool alreadyAttache
         sendReadFailure();
         return;
     }
-    u8* out = malloc((size_t)totalSize);
-    if (!out) {
+    ReadBuffer buffer;
+    if (!read_buffer_acquire(&buffer,(size_t)totalSize)) {
         if (alreadyAttached) detach();
         sendReadFailure();
         return;
     }
+    u8* out=buffer.data;
     u64 ofs = 0;
     if (!alreadyAttached) attach();
-    for (u64 i = 0; i < count; i++) {
-        if (size[i] == 0) continue;
-        Result rc = readMem(out + ofs, offset[i], size[i]);
+    for (size_t i=0;i<(size_t)count;) {
+        uint64_t length=0;
+        size_t first=i;
+        i=read_group(offset,size,(size_t)count,i,coalesceReads,&length);
+        if (!length) continue;
+        Result rc = readMem(out + ofs, offset[first], length);
         if (R_FAILED(rc)) {
             detach();
-            free(out);
+            read_buffer_release(&buffer);
             sendReadFailure();
             return;
         }
-        ofs += size[i];
+        ofs += length;
     }
     detach();
     sendReadData(out, totalSize);
-    free(out);
+    read_buffer_release(&buffer);
 }
 
 void peekInfinite(u64 offset, u64 size)

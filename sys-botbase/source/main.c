@@ -1733,6 +1733,7 @@ static void loadPerformanceProfile(void)
     mainLoopSleepTime = profile.sleep_ms;
     firmwareTcpNoDelay = profile.tcp_no_delay;
     perf_enabled = profile.metrics;
+    coalesceReads = profile.coalesce_reads;
 }
 
 bool handle_connection()

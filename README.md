@@ -84,6 +84,12 @@ The enhanced DLL exposes `GetFirmwarePerformanceAsync(stage, token)` and `GetFir
 
 `getMainNsoBase`, `getHeapBase`, `getTitleID`, `getTitleVersion`, and `getBuildID` now request only the necessary field, with the original attach/main-module validity gate and a fresh active PID recheck. Build ID and base come from the same loader module result. No cross-request cache; full metadata callers and all command response formatting remain as before (including historical USB Build ID length and missing-module behavior). Version query still uses the existing NS implementation. Host tests validate the field selection plan and module selection rule; device IPC timing and compatibility remain unmeasured.
 
+### Small read buffers and optional MultiRead coalescing
+
+Read response buffers up to 1024 bytes use a local 16-byte-aligned buffer; larger allocations retain heap ownership and the existing response boundaries. No cross-request cache. Both profiles share this optimization; command parser/other allocations are not eliminated.
+
+Optional `CoalesceReads=true` in performance.cfg (reboot required) merges consecutive nonempty, exactly adjacent entries in original order up to 32 KiB in MultiRead payload reads. Default false for both Legacy and Fast. It applies to absolute, relative and pointer batch payloads; pointer dereferences remain independent. It never sorts, fills gaps, merges overlaps, or skips zero-sized barriers. The wire format and output byte order remain the same for stable readable memory. Live-memory observation boundaries and failures crossing mappings can differ; no automatic retries or extra reads are introduced. Enable only after device validation, and compare the read counter with Metrics=true.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

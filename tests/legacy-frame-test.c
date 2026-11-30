@@ -9,6 +9,7 @@
 #include "relative_read.h"
 #include "pointer_read.h"
 #include "metadata_query.h"
+#include "read_buffer.h"
 #include <signal.h>
 #include "args.h"
 
@@ -233,6 +234,49 @@ static void test_metadata_query(void)
     assert(metadata_main_module_index(1)==0 && metadata_main_module_index(2)==1 && metadata_main_module_index(3)==0);
     puts("Metadata query plan: 5 selective paths, legacy module selection and invalid query passed (host only).");
 }
+static void test_read_buffer_and_groups(void)
+{
+    const size_t lengths[]={1,8,344,448,1024,1025,32768};
+    for(size_t i=0;i<sizeof(lengths)/sizeof(lengths[0]);i++) {
+        ReadBuffer a,b;
+        assert(read_buffer_acquire(&a,lengths[i]));
+        assert(read_buffer_acquire(&b,lengths[i]));
+        assert(a.data!=b.data);
+        assert((a.data==a.local)==(lengths[i]<=READ_INLINE_BYTES));
+        memset(a.data,0xA5,lengths[i]); memset(b.data,0x5A,lengths[i]);
+        for(size_t k=0;k<lengths[i];k++) assert(a.data[k]==0xA5 && b.data[k]==0x5A);
+        read_buffer_release(&a); read_buffer_release(&b);
+        assert(!a.data&&!b.data);
+    }
+    ReadBuffer empty; assert(!read_buffer_acquire(&empty,0)); read_buffer_release(&empty);
+    uint64_t offsets[]={0x1000,0x1008,0x1010,0x2000,0x2004,0x2004,0x2008,0x2008,0x1000};
+    uint64_t sizes[]={8,8,16,4,0,4,4,4,8};
+    uint8_t plain[56]={0},merged[56]={0};
+    size_t counts[2]={0};
+    for(int mode=0;mode<2;mode++) {
+        size_t pos=0;
+        uint8_t* out=mode?merged:plain;
+        for(size_t i=0;i<9;) {
+            uint64_t len=0,address=offsets[i];
+            i=read_group(offsets,sizes,9,i,mode!=0,&len);
+            if(!len) continue;
+            ++counts[mode];
+            for(uint64_t k=0;k<len;k++) out[pos++]=(uint8_t)((address+k)%251);
+        }
+        assert(pos==56);
+    }
+    assert(counts[0]==8 && counts[1]==5 && !memcmp(plain,merged,sizeof plain));
+    uint64_t capOffsets[]={0,16384,32768},capSizes[]={16384,16384,1},len=0;
+    assert(read_group(capOffsets,capSizes,3,0,true,&len)==2 && len==32768);
+    uint64_t edge[]={UINT64_MAX-3,0},edgeSizes[]={3,1};
+    assert(read_group(edge,edgeSizes,2,0,true,&len)==1 && len==3);
+    PerformanceProfile p=performance_fast(); assert(!p.coalesce_reads);
+    const char* on="Mode=Fast\nCoalesceReads=true";
+    assert(performance_parse(on,strlen(on),&p)&&p.coalesce_reads);
+    const char* bad="Mode=Fast\nCoalesceReads=true\nCoalesceReads=false";
+    assert(!performance_parse(bad,strlen(bad),&p)&&!p.coalesce_reads&&p.sleep_ms==50);
+    puts("Read buffers: 7 sizes and distinct ownership; MultiRead: 8 -> 5 groups, exact fixture bytes, caps and default-off passed (host only).");
+}
 int main(void)
 {
     signal(SIGPIPE,SIG_IGN);
@@ -243,6 +287,7 @@ int main(void)
     test_relative_read_ranges();
     test_pointer_read();
     test_metadata_query();
+    test_read_buffer_and_groups();
     char a[64], b[64]; size_t ua=0, ub=0; int lines=0;
     feed(a,sizeof a,&ua,"peek 0x",&lines);
     assert(lines == 0);

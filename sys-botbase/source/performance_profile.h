@@ -15,15 +15,16 @@ typedef struct {
     unsigned sleep_ms;
     bool tcp_no_delay;
     bool metrics;
+    bool coalesce_reads;
 } PerformanceProfile;
 
 static inline PerformanceProfile performance_legacy(void)
 {
-    return (PerformanceProfile){50, false, false};
+    return (PerformanceProfile){50, false, false, false};
 }
 static inline PerformanceProfile performance_fast(void)
 {
-    return (PerformanceProfile){0, true, false};
+    return (PerformanceProfile){0, true, false, false};
 }
 static inline char* profile_trim(char* s)
 {
@@ -47,14 +48,14 @@ static inline bool performance_parse(const char* bytes, size_t length, Performan
     if (!bytes || length==0 || length>PERFORMANCE_CONFIG_MAX || memchr(bytes,0,length)) return false;
     char buf[PERFORMANCE_CONFIG_MAX+1];
     memcpy(buf,bytes,length); buf[length]=0;
-    bool section=false, mode=false, sleep=false, delay=false, fast=false, no_delay=false, metrics_seen=false, metrics=false;
+    bool section=false, mode=false, sleep=false, delay=false, fast=false, no_delay=false, metrics_seen=false, metrics=false, coalesce_seen=false, coalesce=false;
     unsigned ms=0;
     char* save=NULL;
     for(char* raw=strtok_r(buf,"\n",&save);raw;raw=strtok_r(NULL,"\n",&save)) {
         char* line=profile_trim(raw);
         if (!*line || *line=='#' || *line==';') continue;
         if (profile_equal(line,"[Performance]")) {
-            if (section || mode || sleep || delay || metrics_seen) return false;
+            if (section || mode || sleep || delay || metrics_seen || coalesce_seen) return false;
             section=true; continue;
         }
         char* eq=strchr(line,'=');
@@ -84,6 +85,12 @@ static inline bool performance_parse(const char* bytes, size_t length, Performan
             if (profile_equal(value,"true")) metrics=true;
             else if (!profile_equal(value,"false")) return false;
             metrics_seen=true;
+        } else if (profile_equal(key,"CoalesceReads")) {
+            if (coalesce_seen) return false;
+            if (profile_equal(value,"true")) coalesce=true;
+            else if (profile_equal(value,"false")) coalesce=false;
+            else return false;
+            coalesce_seen=true;
         } else return false;
     }
     if (!mode) return false;
@@ -91,6 +98,7 @@ static inline bool performance_parse(const char* bytes, size_t length, Performan
     if (sleep) result.sleep_ms=ms;
     if (delay) result.tcp_no_delay=no_delay;
     result.metrics=metrics;
+    result.coalesce_reads=coalesce;
     *out=result;
     return true;
 }
