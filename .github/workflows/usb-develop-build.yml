@@ -161,9 +161,46 @@ jobs:
           path: reports/
           if-no-files-found: warn
 
+  upstream-compat:
+    name: Upstream DLL shared read contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: kwsch/SysBot.NET
+          ref: 844c1f31face95bc8e1cfec9c9b7cbd9f7a62895
+          path: upstream-sysbot
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compare actual upstream and candidate DLL against same legacy TCP contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports "$RUNNER_TEMP/upstream-harness" "$RUNNER_TEMP/candidate-harness"
+          cp tests/UpstreamCompatibility/* "$RUNNER_TEMP/upstream-harness/"
+          cp tests/UpstreamCompatibility/* "$RUNNER_TEMP/candidate-harness/"
+          dotnet build "$RUNNER_TEMP/upstream-harness/UpstreamCompatibility.csproj" -c Release -p:BotbaseProject="$GITHUB_WORKSPACE/upstream-sysbot/SysBot.Base/SysBot.Base.csproj" -o "$RUNNER_TEMP/upstream-consumer"
+          dotnet build "$RUNNER_TEMP/candidate-harness/UpstreamCompatibility.csproj" -c Release -p:BotbaseProject="$GITHUB_WORKSPACE/SysBot.Base/SysBot.Base.csproj" -o "$RUNNER_TEMP/candidate-consumer"
+          dotnet "$RUNNER_TEMP/upstream-consumer/UpstreamCompatibility.dll" | tee reports/upstream-read-contract.txt
+          dotnet "$RUNNER_TEMP/candidate-consumer/UpstreamCompatibility.dll" | tee reports/candidate-read-contract.txt
+          # Run the unchanged upstream-compiled consumer IL against candidate DLL and candidate dependency manifest.
+          cp "$RUNNER_TEMP/upstream-consumer/UpstreamCompatibility.dll" "$RUNNER_TEMP/candidate-consumer/UpstreamCompatibility.dll"
+          dotnet "$RUNNER_TEMP/candidate-consumer/UpstreamCompatibility.dll" | tee reports/upstream-consumer-candidate-dll.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: usb-develop-upstream-compat-report
+          path: reports/
+          if-no-files-found: warn
+
   bundle:
     name: Verify and bundle firmware + DLL
-    needs: [firmware, dll, protocol-tests, api-compat]
+    needs: [firmware, dll, protocol-tests, api-compat, upstream-compat]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

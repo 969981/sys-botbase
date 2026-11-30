@@ -1,0 +1,3 @@
+# Phase 4B — upstream shared read contract — 2026-11-30
+
+Pin upstream kwsch/SysBot.NET 844c1f31face95bc8e1cfec9c9b7cbd9f7a62895. Build identical shared API harness against both source trees; compare exact seven TCP command strings, one USB no-CRLF command, and real DLL loopback responses for seven ordinary/single pointer read calls. Also execute the unchanged upstream-compiled harness DLL against the candidate assembly with candidate dependency files and manifest. This is a narrow binary smoke test of shared APIs, not proof of complete upstream interface/ABI parity (new upstream uses ReadOnlyMemory for some writes), native USB or application-wide drop-in replacement. Gate publication on this test. Baseline public API regression remains independent.
