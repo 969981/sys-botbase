@@ -4,6 +4,14 @@ using System.Text;
 using LibUsbDotNet.LibUsb;
 using UsbAsyncPrototype;
 
+if(args.Length!=0)
+{
+    if(args.Length!=2 || args[0]!="--native-probe" || !uint.TryParse(args[1],out uint port) || port is 0 or >255)
+        throw new ArgumentException("Usage: --native-probe PORT (Linux only)");
+    await NativeDeviceProbe.Run(port);
+    return;
+}
+
 static void Check(bool ok, string message)
 {
     if (!ok) throw new Exception(message);
@@ -156,3 +164,5 @@ await PendingTransferRegistryTests.Run();
 if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") await NativeCallbackBridgeTests.Run();
 
 if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") await NativeConnectionTests.Run();
+
+if(Environment.GetEnvironmentVariable("USB_NATIVE_ABI_TEST")=="1") await NativeDeviceProbe.TestRejectedSubmission();

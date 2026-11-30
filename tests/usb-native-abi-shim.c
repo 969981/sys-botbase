@@ -190,3 +190,16 @@ int usb_test_disconnect(libusb_device_handle* handle)
     libusb_close(handle);
     return result;
 }
+
+// Explicit hardware-only path. libusb 1.0.29 asserts dev_handle != NULL
+// in submit_transfer; do not invoke it with an invalid test handle.
+int usb_test_context_discover(libusb_context** ctx)
+{
+    return libusb_init_context(ctx,NULL,0);
+}
+int usb_test_submit(struct libusb_transfer* t,libusb_device_handle* handle)
+{
+    if(!t || !handle || t->dev_handle) return LIBUSB_ERROR_INVALID_PARAM;
+    t->dev_handle=handle;
+    return libusb_submit_transfer(t);
+}

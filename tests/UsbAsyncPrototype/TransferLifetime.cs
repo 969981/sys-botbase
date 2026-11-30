@@ -1,6 +1,6 @@
 namespace UsbAsyncPrototype;
 
-internal enum TransferStatus { Completed, TimedOut, NoDevice, Cancelled, SubmitFailed }
+internal enum TransferStatus { Completed, TimedOut, NoDevice, Cancelled, SubmitFailed, Error, Stall, Overflow }
 internal enum CancelResult { Accepted, NotFound, Failed }
 internal readonly record struct TransferOutcome(TransferStatus Status, int Bytes, bool CancelRequested);
 

@@ -170,6 +170,17 @@ The Linux test-only native shim allocates real libusb transfer objects, attaches
 
 The test-only Linux C shim includes a connection candidate path using VID/PID 057E:3000, the legacy last physical port selector, configuration 1 and interface 0 alternate 0 with bulk endpoints 0x81/0x01. It rejects ambiguous devices and validates descriptors before opening, refuses to change an active configuration or detach a driver, claims interface and selects alternate 0, with rollback on failure. CI exercises only a no-discovery context and synthetic descriptor fixtures; actual open/claim/alternate selection has not been exercised. A separate managed ConnectionDrain model waits for all transfer cleanup, stops/joins event pump, then releases interface, closes device and frees context. Failed pump shutdown retains later resources. No production integration, no native device submission, no hardware certification.
 
+### Explicit native USB version probe (experimental, Linux only)
+
+The test project now contains an explicitly invoked physical-device probe, not part of the release DLL. It uses the same port/descriptor checks, a discovery-enabled native context, real libusb submit/cancel, callback-owned cleanup, registry drain and event-thread join. It sends only the read-only `getVersion` command with legacy USB framing. Do not run other clients against the same device concurrently. Compile the shim and invoke manually on Linux with libusb >=1.0.27 and .NET 10:
+
+```sh
+cc -std=gnu11 -O2 -shared -fPIC tests/usb-native-abi-shim.c $(pkg-config --cflags --libs libusb-1.0) -o /tmp/libusb-prototype-abi.so
+LD_LIBRARY_PATH="/tmp:${LD_LIBRARY_PATH:-}" dotnet run --project tests/UsbAsyncPrototype/UsbAsyncPrototype.csproj -c Release -- --native-probe 1
+```
+
+Replace 1 with the actual last physical port number. No configuration change, driver detach, memory access, retry or automatic probe in CI. CI verifies 128 null-device wrapper rejections (does not call libusb_submit_transfer on null), cleanup and prior callback fixtures. A timeout abandons the outer wait, never frees an outstanding transfer; failed drain retains resources until the standalone process exits. Physical submit/cancel and successful device communication are not yet verified; Windows ABI and production integration remain pending.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.

@@ -4,8 +4,8 @@ using System.Runtime.InteropServices;
 namespace UsbAsyncPrototype;
 
 // Test-only bridge: actual native allocation, pin and unmanaged callback ABI.
-// Submission/completion are fixture-driven, NOT libusb device I/O. The
-// fixture calls Invoke exactly once after a successful synthetic Start.
+// Synthetic Start/Invoke remain separate from explicit hardware StartNative.
+// Native submission requires a claimed device and a running event pump.
 internal sealed class NativeCallbackBridge
 {
     private const string Library="usb-prototype-abi";
@@ -23,12 +23,18 @@ internal sealed class NativeCallbackBridge
     [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
     private static extern int usb_test_invoke(IntPtr transfer,int status,int actual,byte[] data,int dataLength);
 
+    [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
+    private static extern int usb_test_submit(IntPtr transfer,IntPtr device);
+    [DllImport(Library,CallingConvention=CallingConvention.Cdecl)]
+    private static extern int usb_test_cancel(IntPtr transfer);
+
     private MemoryHandle pin;
     private GCHandle root;
     private IntPtr native;
     private int invoked,releases;
     private bool submitted;
     internal int Releases => Volatile.Read(ref releases);
+    internal int? NativeSubmitCode { get; private set; }
     internal TransferLifetime Lifetime { get; }
 
     internal unsafe NativeCallbackBridge(Memory<byte> buffer,byte endpoint,int timeout)
@@ -57,6 +63,28 @@ internal sealed class NativeCallbackBridge
         submitted=succeed;
     }
 
+    // Registry keeps the connection alive through terminal cleanup.
+    // Native submit/cancel and callback are serialized by TransferLifetime.
+    // Do not reuse this transfer for another submission.
+    internal void StartNative(PendingTransferRegistry registry,IntPtr device)
+    {
+        if(!registry.TryRegister(Lifetime,()=>usb_test_cancel(native) switch
+        {
+            0=>CancelResult.Accepted,
+            -5=>CancelResult.NotFound,
+            _=>CancelResult.Failed
+        }))
+        {
+            Lifetime.RequestCancel(()=>CancelResult.NotFound);
+            throw new IOException("Closed registry");
+        }
+        Lifetime.Start(()=>
+        {
+            NativeSubmitCode=usb_test_submit(native,device);
+            return NativeSubmitCode==0;
+        });
+    }
+
     internal bool Matches(byte[] expected) =>
         submitted&&Volatile.Read(ref invoked)==0&&usb_test_match(native,expected,expected.Length)==1;
 
@@ -79,10 +107,13 @@ internal sealed class NativeCallbackBridge
             var mapped=status switch
             {
                 0=>TransferStatus.Completed,
+                1=>TransferStatus.Error,
                 2=>TransferStatus.TimedOut,
                 3=>TransferStatus.Cancelled,
+                4=>TransferStatus.Stall,
                 5=>TransferStatus.NoDevice,
-                _=>throw new InvalidOperationException("Unexpected fixture status")
+                6=>TransferStatus.Overflow,
+                _=>TransferStatus.Error
             };
             if(!owner.Lifetime.Complete(mapped,actual))
                 throw new InvalidOperationException("Unexpected duplicate native callback");
