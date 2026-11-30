@@ -146,6 +146,10 @@ Verified release files are uploaded as an Actions artifact before attempting pre
 
 `tests/UsbAsyncPrototype` is a test-only project, not shipped as a production USB transport. It audits the actual restored LibUsbDotNet assembly for async/endpoint APIs, then exercises a simulated completion-based legacy frame session. It verifies stable command buffers, exact headers, partial payload progress, serialized ownership, and cancellation without releasing the session before the outstanding endpoint task settles. A failed or cancelled in-flight frame poisons the session; no automatic replay. No actual native transfer is submitted and no existing USB API, default profile, or firmware behavior is changed. The upstream protected async transfer API lacks a CancellationToken parameter; native adapter and safe cancellation/cleanup require further investigation.
 
+### USB native transfer lifetime model
+
+The pinned package informational version is 3.0.224+a89bc81569. Public ReadAsync/WriteAsync APIs exist, but source at that revision exposes ownership concerns: on SubmitTransfer error the dictionary entry and native transfer are not explicitly removed/freed; completion is published before unpin/free. The test-only lifetime model uses simulated driver status and real managed pin/unmanaged scratch ownership to verify cleanup-before-publication, failed submission, cancellation outcomes, duplicate completion and races. It is not a replacement native driver and cannot prove LibUsbDotNet is safe. Production transport remains synchronous; no use of the affected API until a safe adapter/dependency and physical validation are established.
+
 ## Credits
 - Big thank you to [jakibaki](https://github.com/jakibaki/sys-netcheat) for a great sysmodule base to learn and work with, as well as being helpful on the ReSwitched Discord!
 - Thanks to RTNX on Discord for bringing to my attention a nasty little bug that would very randomly cause RAM poking to go bad and the switch (sometimes) crashing as a result.
