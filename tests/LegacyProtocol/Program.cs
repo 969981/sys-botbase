@@ -23,7 +23,7 @@ foreach (int n in new[]{0,1,8,15,16,17,344,448,4096,32768,1048576})
     foreach (string value in new[]{Convert.ToHexString(bytes),Convert.ToHexString(bytes).ToLowerInvariant()})
     {
         var input=Encoding.ASCII.GetBytes(value);
-        var scalar=new byte[n]; Decoder.LoadHexBytesTo(input,scalar,2);
+        var scalar=new byte[n]; SysBot.Base.Decoder.LoadHexBytesTo(input,scalar,2);
         var fast=new byte[n];
         var status=Convert.FromHexString(input,fast,out int consumed,out int written);
         Check(status==OperationStatus.Done && consumed==input.Length && written==n && scalar.SequenceEqual(fast) && fast.SequenceEqual(bytes),"HEX primitive mismatch");
@@ -31,10 +31,10 @@ foreach (int n in new[]{0,1,8,15,16,17,344,448,4096,32768,1048576})
 }
 var hexBench=Encoding.ASCII.GetBytes(Convert.ToHexString(Expected(0,1048576)));
 var target=new byte[1048576];
-Decoder.LoadHexBytesTo(hexBench,target,2);
+SysBot.Base.Decoder.LoadHexBytesTo(hexBench,target,2);
 Convert.FromHexString(hexBench,target,out _,out _);
 var timer=Stopwatch.StartNew();
-for(int k=0;k<32;k++) Decoder.LoadHexBytesTo(hexBench,target,2);
+for(int k=0;k<32;k++) SysBot.Base.Decoder.LoadHexBytesTo(hexBench,target,2);
 timer.Stop(); double scalarMs=timer.Elapsed.TotalMilliseconds;
 timer.Restart();
 for(int k=0;k<32;k++) Check(Convert.FromHexString(hexBench,target,out _,out _)==OperationStatus.Done,"HEX benchmark decode failed");
