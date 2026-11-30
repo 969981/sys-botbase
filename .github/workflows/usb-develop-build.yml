@@ -1,0 +1,126 @@
+name: USB Develop - Firmware and DLL
+
+on:
+  push:
+    branches: [usb-develop]
+  pull_request:
+    branches: [usb-develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: usb-develop-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  firmware:
+    name: Switch firmware (ARM64)
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64:20260219
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          make -j2
+          test -s sys-botbase/sys-botbase.nsp
+      - name: Package and verify both installation modes
+        shell: bash
+        run: |
+          set -euo pipefail
+          module="atmosphere/contents/430000000000000B"
+          mkdir -p "stage/$module/flags" dist/firmware
+          cp sys-botbase/sys-botbase.nsp "stage/$module/exefs.nsp"
+          cp toolbox.json "stage/$module/toolbox.json"
+          touch "stage/$module/flags/boot2.flag"
+          cp sys-botbase/sys-botbase.nsp dist/firmware/usb-botbase.nsp
+          for mode in wifi usb; do
+            printf '%s\n' "$mode" > "stage/$module/config.cfg"
+            archive="usb-botbase-$mode.zip"
+            (cd stage && zip -q -r "../dist/firmware/$archive" atmosphere)
+            unzip -tq "dist/firmware/$archive"
+            unzip -p "dist/firmware/$archive" "$module/config.cfg" | cmp - <(printf '%s\n' "$mode")
+            unzip -p "dist/firmware/$archive" "$module/exefs.nsp" | cmp - dist/firmware/usb-botbase.nsp
+          done
+          (cd dist/firmware && sha256sum *.nsp *.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usb-develop-firmware
+          path: dist/firmware/
+          if-no-files-found: error
+          retention-days: 30
+
+  dll:
+    name: SysBot.Base DLL (.NET 10)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore and build
+        shell: pwsh
+        run: |
+          dotnet --info
+          dotnet restore SysBot.Base/SysBot.Base.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
+          dotnet build SysBot.Base/SysBot.Base.csproj -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:CopyLocalLockFileAssemblies=true -o dist/dll
+          if ($LASTEXITCODE -ne 0) { throw 'DLL build failed' }
+          foreach ($name in @('SysBot.Base.dll', 'NLog.dll', 'LibUsbDotNet.dll', 'SysBot.Base.deps.json')) {
+            $file = Get-Item "dist/dll/$name" -ErrorAction Stop
+            if ($file.Length -eq 0) { throw "Empty output: $name" }
+          }
+          $identity = [Reflection.AssemblyName]::GetAssemblyName((Resolve-Path 'dist/dll/SysBot.Base.dll').Path)
+          if ($identity.Name -ne 'SysBot.Base') { throw 'Unexpected assembly identity' }
+          Write-Host $identity.FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usb-develop-dll
+          path: dist/dll/
+          if-no-files-found: error
+          retention-days: 30
+
+  bundle:
+    name: Verify and bundle firmware + DLL
+    needs: [firmware, dll]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: usb-develop-firmware
+          path: bundle/firmware
+      - uses: actions/download-artifact@v4
+        with:
+          name: usb-develop-dll
+          path: bundle/dll
+      - name: Generate provenance and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bundle/firmware && sha256sum -c SHA256SUMS)
+          test -s bundle/dll/SysBot.Base.dll
+          test -s bundle/dll/NLog.dll
+          test -s bundle/dll/LibUsbDotNet.dll
+          printf 'repository=%s\ncommit=%s\nref=%s\nrun_id=%s\nrun_attempt=%s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > bundle/BUILDINFO.txt
+          (cd bundle && find firmware dll -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum BUILDINFO.txt >> SHA256SUMS && sha256sum -c SHA256SUMS)
+          {
+            echo '### Firmware + DLL build'
+            echo "- Commit: $GITHUB_SHA"
+            echo '- Wi-Fi and USB ZIPs verified'
+            echo '- SysBot.Base.dll and dependency files present'
+            echo '- This verifies builds and packaging, not physical-device compatibility.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usb-develop-firmware-dll-${{ github.sha }}
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 30
