@@ -42,7 +42,7 @@ python3 client/sysagent.py --host switch utility version   # the console's versi
 ```
 
 ```text
-client    1.3.0
+client    1.3.1
 sys-agent 2.20.0  (switch:6000)
 ```
 
@@ -100,11 +100,11 @@ reconnect using the new address and verify with `network get`/`network get-dns`.
 
 When `network set` changes the console IP, `NETWORK_VERIFY_FAILED(stage=verifyAddress)` is the
 expected result from the connection using the old address. The client treats that exact error
-as an applied change and runs `network get` there. Manual mode uses the requested address;
-automatic mode tries the address reported by the profile, then the original host. It polls for
-up to 20 seconds while the console reconfigures and only prints a status after NIFM reports
-`status=4` with a usable IPv4 address and mask. A normal `OK` readback is printed as usual; any
-other error is still reported.
+as an applied change. Manual mode uses the requested address and polls `network get` for up to
+20 seconds, only printing a status after NIFM reports `status=4` with a usable IPv4 address and
+mask. Automatic mode cannot know the DHCP-selected address, so it immediately reports that the
+new address must be found in System Settings or on the router. A normal `OK` readback is printed
+as usual; any other error is still reported.
 
 `network resolve` uses the console's normal `getaddrinfo`/`sfdnsres` path and prints its
 deduplicated IPv4 addresses. Resolution failure is an error; the command does not fall back to
