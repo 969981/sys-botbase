@@ -1060,6 +1060,17 @@ class ClientTests(unittest.TestCase):
         self.assertIn("command=networkStatus", message)
         self.assertNotIn("NETWORK_VERIFY_FAILED", message)
 
+        automatic_output = io.StringIO()
+        started = time.monotonic()
+        with contextlib.redirect_stdout(automatic_output):
+            self.assertEqual(main([*base, "set", "auto"]), 0)
+        self.assertLess(time.monotonic() - started, 1.5)
+        automatic_message = automatic_output.getvalue()
+        self.assertIn("new DHCP address is not known", automatic_message)
+        self.assertIn("sysagent.py --host <new-ip> network get", automatic_message)
+        self.assertNotIn("checking network at", automatic_message)
+        self.assertNotIn("NETWORK_VERIFY_FAILED", automatic_message)
+
         help_output = io.StringIO()
         with contextlib.redirect_stdout(help_output), self.assertRaises(SystemExit):
             build_parser().parse_args(["network", "--help"])

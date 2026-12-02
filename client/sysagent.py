@@ -22,7 +22,7 @@ TERMINAL_STATES = {"done", "cancelled", "error"}
 # The client is versioned on its own: this number moves when this file changes, while the
 # sysmodule on the console keeps its own version (whatever `getVersion` answers).  `version`
 # prints both, labelled, so a mismatch is obvious; `--version` prints this one alone.
-CLIENT_VERSION = "1.3.0"
+CLIENT_VERSION = "1.3.1"
 TRACE_SCHEMA_VERSION = 1
 TRACE_PROFILE_SCHEMA_VERSION = 2
 TRACE_BOOT_EPOCH_TOLERANCE_MS = 2000
@@ -4158,15 +4158,15 @@ def _cmd_network_set(client: SysAgentClient, args: argparse.Namespace) -> None:
         response = error.response or {}
         if (response.get("code") == "NETWORK_VERIFY_FAILED"
                 and response.get("stage") == "verifyAddress"):
-            probe_host = requested_ip or client.host
             if automatic:
-                try:
-                    readback_ip = validate_ipv4(
-                        response.get("ip", ""), "readback ip")
-                    probe_host = readback_ip
-                except ValueError:
-                    pass
-            _probe_network_after_reconfigure(client, probe_host)
+                print("Automatic IP mode applied; the new DHCP address is not known "
+                      "from this connection.")
+                print("Find the console's new address in System Settings or on the "
+                      "router, then verify it with:")
+                print("  sysagent.py --host <new-ip> network get")
+                return
+            assert requested_ip is not None
+            _probe_network_after_reconfigure(client, requested_ip)
             return
         raise
     print_fields(response)
